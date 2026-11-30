@@ -1,0 +1,7 @@
+# backup files and personal data must never be committed
+poker-backup*.json
+*.csv
+*.xls
+backup*
+.DS_Store
+node_modules/
