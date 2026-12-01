@@ -1,0 +1,679 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0e0f0e">
+<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon-192.png">
+<title>مدیریت باشگاه پوکر</title>
+<style>
+@font-face{font-family:"Pinar FD";src:url("fonts/Pinar-FD.woff2") format("woff2");font-weight:100 900;font-display:swap}
+@font-face{font-family:"Pinar";src:url("fonts/Pinar.woff2") format("woff2");font-weight:100 900;font-display:swap}
+:root{--bg:#0e0f0e;--s1:#1a1c1a;--s2:#242724;--gold:#c9a24a;--green:#1f3d2e;--gl:#4f8f6b;--red:#c0564b;--tx:#ece8dc;--mu:#9a9a90;color-scheme:dark}
+*{box-sizing:border-box}[hidden]{display:none!important}input[type=checkbox]{width:auto;margin:0 0 0 8px}nav{overflow-x:auto}nav button{font-size:13px;padding:6px 4px;flex:1 0 auto;min-width:62px}svg text{font-family:inherit}@media print{:root{--bg:#fff;--s1:#fff;--s2:#bbb;--tx:#000;--mu:#444;--gold:#000;--gl:#064;--red:#900}nav,.noprint{display:none!important}body{padding:0}.card{break-inside:avoid}table{width:100%;border-collapse:collapse}}table.rp{width:100%;border-collapse:collapse;font-size:14px}table.rp td,table.rp th{border-bottom:1px solid var(--s2);padding:5px 4px;text-align:start}.bar{display:flex;align-items:center;gap:6px;margin:3px 0;font-size:13px}.bar i{display:block;height:14px;border-radius:3px;min-width:2px}.bar span:first-child{flex:0 0 90px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+body{margin:0;background:var(--bg);color:var(--tx);font-family:"Pinar FD","Pinar",Tahoma,sans-serif;font-size:16px;line-height:1.6;padding:env(safe-area-inset-top) 0 calc(76px + env(safe-area-inset-bottom))}
+main{max-width:640px;margin:0 auto;padding:14px}
+h1{font-size:20px;margin:6px 0 14px;color:var(--gold)}h2{font-size:17px;margin:0 0 10px}
+.card{background:var(--s1);border:1px solid var(--s2);border-radius:10px;padding:14px;margin-bottom:12px}
+input,select,textarea{width:100%;background:var(--bg);color:var(--tx);border:1px solid #3a3d3a;border-radius:8px;padding:11px;font:inherit;margin-bottom:8px}
+input:focus,select:focus,button:focus-visible{outline:2px solid var(--gold)}
+button{background:var(--green);color:var(--tx);border:1px solid var(--gl);border-radius:8px;padding:11px 14px;font:inherit;cursor:pointer;min-height:44px}
+button.gold{background:var(--gold);color:#16130a;border-color:var(--gold);font-weight:700}
+button.ghost{background:none;border-color:#3a3d3a}button.sm{min-height:34px;padding:4px 10px;font-size:14px}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1}
+nav{position:fixed;bottom:0;inset-inline:0;background:var(--s1);border-top:1px solid var(--s2);display:flex;padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;border:0;border-radius:0;background:none;min-height:56px;color:var(--mu)}nav button.on{color:var(--gold);box-shadow:inset 0 3px var(--gold)}
+.li{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px 0;border-bottom:1px solid var(--s2)}
+.li:last-child{border:0}.mu{color:var(--mu);font-size:14px}.pos{color:var(--gl)}.neg{color:var(--red)}
+.warn{background:#3a2c10;border:1px solid var(--gold);padding:10px;border-radius:8px;margin-bottom:12px}
+.bad{background:#3a1512;border-color:var(--red)}
+#lock{position:fixed;inset:0;background:var(--bg);z-index:9;display:flex;align-items:center;justify-content:center;padding:20px}
+#lock>div{width:100%;max-width:320px;text-align:center}
+.num{direction:ltr;unicode-bidi:plaintext}
+.rv{opacity:.5;text-decoration:line-through}
+</style>
+</head>
+<body>
+<div id="lock" hidden></div>
+<main id="app"></main>
+<nav id="nav" hidden></nav>
+<script>
+"use strict";
+/* ---------- Helpers ---------- */
+const APP_VER="0.1.0", DB_NAME="pokerClub", DB_VER=6;
+const STORES=["players","ledger","audit","settings","games","expenses","payments","tournaments","leagues","schedule"];
+const $=(s)=>document.querySelector(s);
+const esc=(s)=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const uid=()=>crypto.randomUUID();
+const fa=(n)=>Number(n).toLocaleString("fa-IR");
+const jd=(t)=>new Intl.DateTimeFormat("fa-IR-u-ca-persian",{dateStyle:"medium",timeStyle:"short"}).format(new Date(t));
+/* Money is always an integer (Toman). Persian/Arabic digits are converted before parsing. */
+function parseMoney(v){
+  const s=String(v).replace(/[۰-۹]/g,d=>"۰۱۲۳۴۵۶۷۸۹".indexOf(d)).replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/[,٬\s]/g,"");
+  if(!/^\d+$/.test(s))return null;
+  const n=Number(s);return Number.isSafeInteger(n)&&n>0?n:null;
+}
+const amtFor=(raw,ty)=>ty==="cashout"&&/^[0۰٠]+$/.test(String(raw).replace(/[,٬\s]/g,""))?0:parseMoney(raw);
+const TYPES={buyin:"Buy-in",rebuy:"Rebuy",topup:"Top-up",cashout:"Cash-out"};
+const effect=(type,amt)=>type==="cashout"?amt:-amt;   // +: money back to player, -: money put in
+
+/* ---------- IndexedDB (versioned migrations) ---------- */
+let db;
+function openDB(){return new Promise((res,rej)=>{
+  const r=indexedDB.open(DB_NAME,DB_VER);
+  r.onupgradeneeded=(e)=>{const d=r.result,old=e.oldVersion;
+    if(old<1){
+      d.createObjectStore("players",{keyPath:"id"});
+      const l=d.createObjectStore("ledger",{keyPath:"id"});l.createIndex("playerId","playerId");
+      d.createObjectStore("audit",{keyPath:"id"});
+      d.createObjectStore("settings",{keyPath:"key"});
+    }
+    if(old<2){d.createObjectStore("games",{keyPath:"id"})}
+    if(old<3){d.createObjectStore("expenses",{keyPath:"id"});d.createObjectStore("payments",{keyPath:"id"})}
+    if(old<4){d.createObjectStore("tournaments",{keyPath:"id"})}
+    if(old<5){d.createObjectStore("leagues",{keyPath:"id"})}
+    if(old<6){d.createObjectStore("schedule",{keyPath:"id"})}
+  };
+  r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error);r.onblocked=()=>rej(new Error("blocked"));
+});}
+/* Run a write transaction; resolves ONLY after the transaction has committed to disk. */
+function tx(stores,mode,fn){return new Promise((res,rej)=>{
+  const t=db.transaction(stores,mode);let out;
+  t.oncomplete=()=>res(out);
+  t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error||new Error("aborted"));
+  try{out=fn(t)}catch(e){try{t.abort()}catch{}rej(e)}
+});}
+const getAll=(s)=>new Promise((res,rej)=>{const r=db.transaction(s).objectStore(s).getAll();r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
+const getSet=async(k)=>new Promise((res,rej)=>{const r=db.transaction("settings").objectStore("settings").get(k);r.onsuccess=()=>res(r.result?.value);r.onerror=()=>rej(r.error)});
+const putSet=(k,v)=>tx(["settings"],"readwrite",t=>t.objectStore("settings").put({key:k,value:v}));
+const logAudit=(t,action,data)=>t.objectStore("audit").add({id:uid(),ts:Date.now(),action,data});
+
+/* ---------- PIN (PBKDF2 via Web Crypto; PIN itself is never stored) ---------- */
+async function hashPin(pin,salt){
+  const k=await crypto.subtle.importKey("raw",new TextEncoder().encode(pin),"PBKDF2",false,["deriveBits"]);
+  const b=await crypto.subtle.deriveBits({name:"PBKDF2",salt,iterations:150000,hash:"SHA-256"},k,256);
+  return btoa(String.fromCharCode(...new Uint8Array(b)));
+}
+const b64=(u8)=>btoa(String.fromCharCode(...u8));
+const unb64=(s)=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+async function setPin(pin){const salt=crypto.getRandomValues(new Uint8Array(16));
+  await putSet("pin",{salt:b64(salt),hash:await hashPin(pin,salt)});}
+async function checkPin(pin){const p=await getSet("pin");return p&&(await hashPin(pin,unb64(p.salt)))===p.hash;}
+
+/* ---------- Lock screen ---------- */
+async function showLock(){
+  const has=!!(await getSet("pin")),L=$("#lock");L.hidden=false;$("#nav").hidden=true;$("#app").hidden=true;
+  L.innerHTML=`<div><h1>♠ باشگاه پوکر</h1>
+  <p class="mu">${has?"رمز ورود را وارد کنید":"برای شروع یک رمز ۴ تا ۸ رقمی بسازید. اگر فراموشش کنید، فقط با فایل پشتیبان می‌توانید اطلاعات را به نصب تازه منتقل کنید."}</p>
+  <input id="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="8" placeholder="رمز" class="num">
+  ${has?"":`<input id="pin2" type="password" inputmode="numeric" maxlength="8" placeholder="تکرار رمز" class="num">`}
+  <button class="gold" id="go" style="width:100%">${has?"ورود":"ساخت رمز و ورود"}</button><p id="err" class="neg"></p></div>`;
+  $("#go").onclick=async()=>{
+    const p=$("#pin").value.replace(/[۰-۹]/g,d=>"۰۱۲۳۴۵۶۷۸۹".indexOf(d)),e=$("#err");
+    if(!/^\d{4,8}$/.test(p)){e.textContent="رمز باید ۴ تا ۸ رقم باشد.";return}
+    try{
+      if(has){if(!(await checkPin(p))){e.textContent="رمز اشتباه است.";return}}
+      else{const q=$("#pin2").value.replace(/[۰-۹]/g,d=>"۰۱۲۳۴۵۶۷۸۹".indexOf(d));if(p!==q){e.textContent="دو رمز یکسان نیستند.";return}await setPin(p)}
+      L.hidden=true;$("#app").hidden=false;$("#nav").hidden=false;go("home");
+    }catch(x){e.textContent="خطای ذخیره‌سازی: "+x.message}
+  };
+}
+
+/* ---------- Navigation ---------- */
+let view="home";
+function renderNav(){$("#nav").innerHTML=[["home","خانه"],["players","بازیکن"],["games","بازی"],["tour","مسابقه"],["league","لیگ"],["stats","آمار"],["cal","تقویم"],["acct","حساب"],["ledger","دفتر"],["settings","تنظیم"]].map(([k,n])=>`<button class="${view===k?"on":""}" data-k="${k}">${n}</button>`).join("");
+  $("#nav").onclick=(e)=>{const k=e.target.dataset.k;if(k)go(k)}}
+let tick=null;
+async function go(v){clearInterval(tick);view=v;renderNav();$("#nav").hidden=(v==="live");try{await VIEWS[v]()}catch(e){$("#app").innerHTML=`<div class="warn bad">خطا: ${esc(e.message)}</div>`}}
+
+/* ---------- Data ops (each commits atomically, then reports success) ---------- */
+async function playerBalances(){
+  const [P,Lg]=await Promise.all([getAll("players"),getAll("ledger")]);
+  const bal={},inv={};P.forEach(p=>{bal[p.id]=0;inv[p.id]=0});
+  Lg.filter(x=>x.status==="active").forEach(x=>{if(bal[x.playerId]===undefined)return;bal[x.playerId]+=effect(x.type,x.amount);if(x.type!=="cashout")inv[x.playerId]+=x.amount});
+  return{P,Lg,bal,inv};
+}
+async function addPlayer(f){await tx(["players","audit"],"readwrite",t=>{
+  const p={id:uid(),first:f.first,last:f.last,nick:f.nick,phone:f.phone,notes:f.notes,joined:Date.now(),active:true};
+  t.objectStore("players").add(p);logAudit(t,"player.add",{id:p.id})});}
+async function addEntry(e){await tx(["ledger","audit"],"readwrite",t=>{
+  t.objectStore("ledger").add(e);logAudit(t,"ledger.add",{id:e.id,type:e.type,amount:e.amount})});}
+async function reverseEntry(id){await tx(["ledger","audit"],"readwrite",t=>{
+  const s=t.objectStore("ledger"),r=s.get(id);
+  r.onsuccess=()=>{const o=r.result;if(!o||o.status!=="active")return;   /* idempotent: already reversed => no-op */
+    s.put({...o,status:"reversed"});
+    s.add({id:uid(),playerId:o.playerId,gameId:o.gameId,type:o.type,amount:o.amount,ts:Date.now(),note:"معکوس: "+(o.note||""),status:"reversal",reverses:o.id,reversal:true});
+    logAudit(t,"ledger.reverse",{id:o.id})};});}
+
+/* ---------- Views ---------- */
+const VIEWS={
+async home(){
+  const{P,Lg,bal}=await playerBalances(),last=await getSet("lastBackup");
+  const act=Lg.filter(x=>x.status==="active"),sum=(ty)=>act.filter(x=>x.type===ty).reduce((a,x)=>a+x.amount,0);
+  const stale=!last||Date.now()-last.ts>7*864e5;
+  $("#app").innerHTML=`<h1>داشبورد</h1>
+  ${await(async()=>{const n=(await getAll("schedule")).filter(x=>x.status==="active"&&x.dt>Date.now()).sort((a,b)=>a.dt-b.dt)[0];return n?`<div class="card"><span class="mu">جلسه بعدی</span><br><b>${esc(n.title)}</b> — ${jd(n.dt)}</div>`:""})()}
+  ${stale?`<div class="warn">${last?"بیش از ۷ روز از آخرین پشتیبان گذشته است.":"هنوز پشتیبان نگرفته‌اید."} <button class="sm gold" onclick="go('settings')">پشتیبان‌گیری</button></div>`:""}
+  <div class="card"><div class="li"><span>بازیکنان</span><b>${fa(P.length)}</b></div><div class="li"><span>بازی فعال</span><b>${fa((await getAll("games")).filter(g=>g.status==="active").length)}</b></div>
+  <div class="li"><span>مجموع Buy-in/Rebuy/Top-up</span><b>${fa(sum("buyin")+sum("rebuy")+sum("topup"))}</b></div>
+  <div class="li"><span>مجموع Cash-out</span><b>${fa(sum("cashout"))}</b></div>
+  ${await(async()=>{const[P2,L2,G2,E2,Y2,T2]=await Promise.all(["players","ledger","games","expenses","payments","tournaments"].map(getAll));const{bal:b}=calcBalances(P2,L2,G2,E2,Y2,T2);const c=Object.entries(b).filter(([k,v])=>v>0&&k!=="club").reduce((m,[,v])=>m+v,0),d=Object.entries(b).filter(([k,v])=>v<0).reduce((m,[,v])=>m-v,0);return`<div class="li"><span>مجموع طلب بازیکنان</span><b class="pos">${fa(c)}</b></div><div class="li"><span>مجموع بدهی بازیکنان</span><b class="neg">${fa(d)}</b></div>`})()}<div class="li"><span>مانده کل (باید در پایان بازی صفر شود)</span><b class="num">${fa(Object.values(bal).reduce((a,b)=>a+b,0))}</b></div></div>
+  <p class="mu">هسته، بازی نقدی، مسابقه، حسابداری، لیگ و آمار آماده‌اند.</p>`;
+},
+async players(){
+  const{P,bal,inv}=await playerBalances();
+  $("#app").innerHTML=`<h1>بازیکنان</h1><div class="card"><h2>بازیکن جدید</h2>
+  <div class="row"><input id="f" placeholder="نام"><input id="l" placeholder="نام خانوادگی"></div>
+  <input id="n" placeholder="لقب (Nickname)"><input id="ph" inputmode="tel" placeholder="تلفن (اختیاری)"><input id="no" placeholder="توضیحات">
+  <button class="gold" id="add" style="width:100%">افزودن</button><p id="err" class="neg"></p></div>
+  <div class="card">${P.length?P.map(p=>`<div class="li"><div><b>${esc(p.nick||p.first)}</b> <span class="mu">${esc(p.first)} ${esc(p.last)}</span>${p.active?"":' <span class="mu">(غیرفعال)</span>'}<br><span class="mu">سرمایه‌گذاری: ${fa(inv[p.id])}</span></div>
+  <div><b class="num ${bal[p.id]>0?"pos":bal[p.id]<0?"neg":""}">${fa(bal[p.id])}</b><br><button class="sm ghost" data-t="${p.id}">${p.active?"غیرفعال":"فعال"}</button></div></div>`).join(""):'<p class="mu">هنوز بازیکنی ثبت نشده. از فرم بالا اولین بازیکن را اضافه کنید.</p>'}</div>`;
+  $("#add").onclick=async()=>{const f={first:$("#f").value.trim(),last:$("#l").value.trim(),nick:$("#n").value.trim(),phone:$("#ph").value.trim(),notes:$("#no").value.trim()};
+    if(!f.first&&!f.nick){$("#err").textContent="نام یا لقب را وارد کنید.";return}
+    try{await addPlayer(f);go("players")}catch(e){$("#err").textContent="ذخیره نشد: "+e.message}};
+  $("#app").onclick=async(e)=>{const id=e.target.dataset.t;if(!id)return;
+    await tx(["players","audit"],"readwrite",t=>{const s=t.objectStore("players"),r=s.get(id);r.onsuccess=()=>{s.put({...r.result,active:!r.result.active});logAudit(t,"player.toggle",{id})}});go("players")};
+},
+async games(){
+  if(curGame)return gameDetail();
+  const G=(await getAll("games")).sort((a,b)=>b.ts-a.ts);
+  $("#app").innerHTML=`<h1>بازی نقدی</h1><div class="card"><h2>شروع بازی جدید</h2>
+  <input id="gn" placeholder="نام بازی (مثلاً جمعه‌شب)"><select id="gk">${GKINDS.map(k=>`<option>${k}</option>`).join("")}</select>
+  <div class="row"><input id="sb" inputmode="numeric" placeholder="Small Blind" class="num"><input id="bb" inputmode="numeric" placeholder="Big Blind" class="num"></div>
+  <button class="gold" id="ng" style="width:100%">شروع بازی</button><p id="err" class="neg"></p></div>
+  <div class="card">${G.length?G.map(g=>`<div class="li"><div><b>${esc(g.name)}</b> <span class="mu">${esc(g.kind)}</span><br><span class="mu">${jd(g.ts)} — ${g.status==="active"?"فعال":"بسته‌شده"}</span></div><button class="sm ${g.status==="active"?"gold":"ghost"}" data-g="${g.id}">باز کردن</button></div>`).join(""):'<p class="mu">هنوز بازی‌ای ثبت نشده.</p>'}</div>`;
+  $("#ng").onclick=async()=>{const name=$("#gn").value.trim()||"بازی "+jd(Date.now());
+    const sb=$("#sb").value.trim()?parseMoney($("#sb").value):0,bb=$("#bb").value.trim()?parseMoney($("#bb").value):0;
+    if(sb===null||bb===null){$("#err").textContent="بلایندها باید عدد صحیح مثبت باشند (یا خالی).";return}
+    const g={id:uid(),name,kind:$("#gk").value,sb,bb,ts:Date.now(),status:"active",players:[],away:{}};
+    try{await tx(["games","audit"],"readwrite",t=>{t.objectStore("games").add(g);logAudit(t,"game.add",{id:g.id})});curGame=g.id;go("games")}catch(e){$("#err").textContent="ذخیره نشد: "+e.message}};
+  $("#app").onclick=(e)=>{if(e.target.dataset.g){curGame=e.target.dataset.g;go("games")}};
+},
+async tour(){
+  if(curT)return tourDetail();
+  const T=(await getAll("tournaments")).sort((a,b)=>b.ts-a.ts);
+  $("#app").innerHTML=`<h1>مسابقه و Sit & Go</h1><div class="card"><h2>مسابقه جدید</h2>
+  <input id="tn" placeholder="نام مسابقه"><div class="row"><select id="tk">${Object.entries(TKINDS).map(([k,n])=>`<option value="${k}">${n}</option>`).join("")}</select><select id="tg">${GKINDS.map(k=>`<option>${k}</option>`).join("")}</select></div>
+  <div class="row"><input id="tb" class="num" inputmode="numeric" placeholder="Buy-in"><input id="tf" class="num" inputmode="numeric" placeholder="Entry Fee (سهم باشگاه)"></div>
+  <div class="row"><input id="tbo" class="num" inputmode="numeric" placeholder="Bounty برای هر Entry (اختیاری)"><input id="ts" class="num" inputmode="numeric" placeholder="Starting Stack (چیپ)"></div>
+  <div class="row"><input id="tra" class="num" inputmode="numeric" placeholder="مبلغ Rebuy (اختیاری)"><input id="trc" class="num" inputmode="numeric" placeholder="چیپ Rebuy"></div>
+  <div class="row"><input id="taa" class="num" inputmode="numeric" placeholder="مبلغ Add-on (اختیاری)"><input id="tac" class="num" inputmode="numeric" placeholder="چیپ Add-on"></div>
+  <div class="row"><input id="tl" class="num" inputmode="numeric" placeholder="ثبت‌نام/Rebuy تا سطح (خالی=بدون محدودیت)"><label style="flex:0 0 auto;align-self:center"><input type="checkbox" id="tre">Re-entry</label></div>
+  <input id="tp" class="num" placeholder="درصد جوایز، مثلاً 50,30,20" value="50,30,20">
+  <textarea id="tbl" rows="7" class="num">${DEF_BLINDS}</textarea><p class="mu">هر خط یک سطح: SB BB Ante دقیقه. برای استراحت: break دقیقه</p>
+  <button class="gold" id="tc" style="width:100%">ساخت مسابقه</button><p id="err" class="neg"></p></div>
+  <div class="card">${T.length?T.map(t=>`<div class="li"><div><b>${esc(t.name)}</b> <span class="mu">${TKINDS[t.kind]}</span><br><span class="mu">${jd(t.ts)} — ${t.status==="active"?"فعال":"بسته‌شده"}</span></div><button class="sm ${t.status==="active"?"gold":"ghost"}" data-t="${t.id}">باز کردن</button></div>`).join(""):'<p class="mu">هنوز مسابقه‌ای ثبت نشده.</p>'}</div>`;
+  $("#tc").onclick=async()=>{const E=$("#err"),v=(i)=>money0($("#"+i).value);
+    const buyin=v("tb"),fee=v("tf"),bounty=v("tbo"),stack=v("ts"),ra=v("tra"),rc=v("trc"),aa=v("taa"),ac=v("tac"),late=v("tl");
+    if([buyin,fee,bounty,stack,ra,rc,aa,ac,late].some(x=>x===null)){E.textContent="مقادیر عددی باید صحیح و مثبت (یا خالی) باشند.";return}
+    if(!buyin||!stack){E.textContent="Buy-in و Starting Stack لازم است.";return}
+    if((ra&&!rc)||(aa&&!ac)){E.textContent="برای Rebuy و Add-on، تعداد چیپ را هم وارد کنید.";return}
+    const pc=toLat($("#tp").value).split(/[,\s]+/).filter(Boolean).map(Number);
+    if(!pc.length||pc.some(x=>!Number.isInteger(x)||x<=0)||pc.reduce((m,x)=>m+x,0)!==100){E.textContent="مجموع درصد جوایز باید دقیقاً ۱۰۰ باشد (اعداد صحیح).";return}
+    const L=parseLevels($("#tbl").value);if(L.error){E.textContent=L.error;return}
+    const t={id:uid(),name:$("#tn").value.trim()||"مسابقه "+jd(Date.now()),kind:$("#tk").value,gameType:$("#tg").value,ts:Date.now(),status:"active",
+      cfg:{buyin,fee,bounty,stack,rebuyAmt:ra,rebuyChips:rc,addonAmt:aa,addonChips:ac,late,reentry:$("#tre").checked,payout:pc},levels:L.levels,timer:{idx:0,rem:L.levels[0].min*60000,since:null},entries:[],adds:[]};
+    try{await putRec("tournaments",t,"tournament.add");curT=t.id;go("tour")}catch(x){E.textContent="ذخیره نشد: "+x.message}};
+  $("#app").onclick=(e)=>{if(e.target.dataset.t){curT=e.target.dataset.t;go("tour")}};
+},
+async league(){
+  const[P,L,G,Tn,Lg]=await Promise.all(["players","leagues","games","tournaments","ledger"].map(getAll));
+  const nm=(id)=>{const p=P.find(x=>x.id===id);return p?esc(p.nick||p.first):"؟"};
+  if(curL){const l=L.find(x=>x.id===curL);if(l)return leagueDetail(l,P,G,Tn,Lg,nm);curL=null}
+  $("#app").innerHTML=`<h1>لیگ</h1><div class="card"><h2>فصل جدید</h2><input id="ln" placeholder="نام لیگ">
+  <div class="row"><input id="ls" type="date"><input id="le" type="date"></div>
+  <select id="lm"><option value="rank">بر اساس رتبه</option><option value="winloss">برد و باخت</option><option value="profit">سود خالص</option><option value="combined">ترکیبی (رتبه + برد/باخت)</option><option value="manual">دستی</option></select>
+  <input id="lr" class="num" value="10,7,5,3,2,1" placeholder="امتیاز رتبه‌ها"><input id="lw" class="num" value="3,1,0" placeholder="برد,مساوی,باخت"><input id="lu" class="num" inputmode="numeric" value="100000" placeholder="هر امتیاز = چند تومان سود">
+  <p class="mu">امتیاز رتبه‌ها از رتبه ۱ به بعد. «برد,مساوی,باخت» برای مدل‌های برد/باخت و ترکیبی. مدل سود: هر امتیاز معادل مبلغ بالا.</p>
+  ${P.filter(p=>p.active).map(p=>`<div class="li"><label><input type="checkbox" data-lp="${p.id}" checked>${nm(p.id)}</label></div>`).join("")}
+  <button class="gold" id="lc" style="width:100%;margin-top:8px">ساخت لیگ</button><p id="err" class="neg"></p></div>
+  <div class="card"><h2>فصل‌ها</h2>${L.length?[...L].sort((a,b)=>b.ts-a.ts).map(l=>{const st=standings(l,Lg,G,Tn),ch=l.status==="archived"&&st[0]&&st[0].n?nm(st[0].pid):null;return`<div class="li"><div><b>${esc(l.name)}</b><br><span class="mu">${l.status==="active"?"فعال":"آرشیو"}${ch?" — قهرمان: "+ch:""}</span></div><button class="sm ${l.status==="active"?"gold":"ghost"}" data-l="${l.id}">باز کردن</button></div>`}).join(""):'<p class="mu">هنوز لیگی ثبت نشده.</p>'}</div>`;
+  $("#lc").onclick=()=>{const E=$("#err"),u=parseMoney($("#lu").value),pl=[...document.querySelectorAll("[data-lp]")].filter(c=>c.checked).map(c=>c.dataset.lp);
+    if(pl.length<2){E.textContent="حداقل دو بازیکن انتخاب کنید.";return}
+    if(!u){E.textContent="مبلغ هر امتیاز باید عدد صحیح مثبت باشد.";return}
+    const rk=nums($("#lr").value),wl=nums($("#lw").value);if(!rk.length||rk.some(x=>!Number.isFinite(x))||wl.length!==3||wl.some(x=>!Number.isFinite(x))){E.textContent="امتیازها را درست وارد کنید (برد,مساوی,باخت سه عدد است).";return}
+    const l={id:uid(),name:$("#ln").value.trim()||"فصل "+jd(Date.now()),ts:Date.now(),start:$("#ls").value,end:$("#le").value,players:pl,scoring:{mode:$("#lm").value,rank:$("#lr").value,wl:$("#lw").value,unit:u},events:[],status:"active"};
+    putRec("leagues",l,"league.add").then(()=>{curL=l.id;go("league")}).catch(x=>E.textContent="ذخیره نشد: "+x.message)};
+  $("#app").onclick=(e)=>{if(e.target.dataset.l){curL=e.target.dataset.l;go("league")}};
+},
+async stats(){
+  const[P,Lg,G,Tn,L]=await Promise.all(["players","ledger","games","tournaments","leagues"].map(getAll)),nm=(id)=>{const p=P.find(x=>x.id===id);return p?esc(p.nick||p.first):"؟"};
+  const f=window._sf||(window._sf={range:"all",kind:"all",pl:"",a:"",b:""}),all=buildSessions(Lg,G,Tn),now=Date.now();
+  const lim={all:0,"30":30,"90":90,"365":365}[f.range]*864e5,S=all.filter(x=>(!lim||now-x.ts<=lim)&&(f.kind==="all"||x.kind===f.kind));
+  const ids=[...new Set(S.map(x=>x.pid))],per=ids.map(id=>({id,s:pstats(S.filter(x=>x.pid===id))})).sort((a,b)=>b.s.net-a.s.net);
+  const row=(s)=>`<div class="li"><span>بازی‌ها</span><b>${fa(s.n)}</b></div><div class="li"><span>برد / باخت / مساوی</span><b>${fa(s.w)} / ${fa(s.l)} / ${fa(s.d)}</b></div><div class="li"><span>سود و ضرر خالص</span><b class="num ${s.net>0?"pos":s.net<0?"neg":""}">${fa(s.net)}</b></div><div class="li"><span>مجموع سرمایه‌گذاری</span><b>${fa(s.inv)}</b></div><div class="li"><span>Win Rate (جلسات با سود)</span><b>${pct(s.winRate)}</b></div><div class="li"><span>ROI</span><b>${pct(s.roi)}</b></div><div class="li"><span>میانگین سود هر بازی</span><b>${num(s.avg)}</b></div><div class="li"><span>بزرگ‌ترین برد / باخت</span><b>${s.bigWin===null?"نامشخص":fa(s.bigWin)} / ${s.bigLoss===null?"نامشخص":fa(s.bigLoss)}</b></div><div class="li"><span>بیشترین برد / باخت متوالی</span><b>${fa(s.winStreak)} / ${fa(s.loseStreak)}</b></div><div class="li"><span>ساعت بازی (تقریبی)</span><b>${fa(Math.round(s.hours*10)/10)}</b></div><div class="li"><span>سود هر ساعت</span><b>${num(s.perHour)}</b></div>`;
+  const mk=(ts)=>new Intl.DateTimeFormat("fa-IR-u-ca-persian",{year:"numeric",month:"long"}).format(ts),mon={};S.forEach(x=>{const k=mk(x.ts);mon[k]=mon[k]||{n:new Set(),i:0,o:0};mon[k].n.add(x.kind+x.ref);mon[k].i+=x.invested;mon[k].o+=x.invested+x.net});
+  const wd=["یکشنبه","دوشنبه","سه‌شنبه","چهارشنبه","پنجشنبه","جمعه","شنبه"];  const byType={};S.forEach(x=>byType[x.type]=(byType[x.type]||0)+x.net);const wdPl=Array(7).fill(0);
+  const sel=f.pl?S.filter(x=>x.pid===f.pl):S;sel.forEach(x=>wdPl[new Date(x.ts).getDay()]+=x.net);
+  const A=S.filter(x=>x.pid===f.a),B=S.filter(x=>x.pid===f.b),common=[...new Set(A.map(x=>x.kind+x.ref))].filter(k=>B.some(y=>y.kind+y.ref===k));
+  let h2h=[0,0];common.forEach(k=>{const a=A.find(x=>x.kind+x.ref===k).net,b=B.find(x=>x.kind+x.ref===k).net;if(a>b)h2h[0]++;else if(b>a)h2h[1]++});
+  const best=(fn,arr=per)=>arr.length?[...arr].sort(fn)[0]:null,cashP=ids.map(id=>({id,s:pstats(S.filter(x=>x.pid===id&&x.kind==="cash"))})).filter(x=>x.s.n),tourP=ids.map(id=>({id,s:pstats(S.filter(x=>x.pid===id&&x.kind==="tour"))})).filter(x=>x.s.n);
+  const hl=(t,v)=>`<div class="li"><span>${t}</span><b>${v}</b></div>`,bw=best((a,b)=>(b.s.bigWin??0)-(a.s.bigWin??0)),bs=best((a,b)=>b.s.winStreak-a.s.winStreak),bn=best((a,b)=>b.s.n-a.s.n),bc=best((a,b)=>b.s.net-a.s.net,cashP),bt=best((a,b)=>b.s.net-a.s.net,tourP);
+  const champs=L.filter(l=>l.status==="archived").map(l=>{const st=standings(l,Lg,G,Tn)[0];return st&&st.n?esc(l.name)+": "+nm(st.pid):null}).filter(Boolean);
+  const sel_=(id,v)=>`<select id="${id}"><option value="">${id==="fp"?"همه بازیکنان":"انتخاب بازیکن"}</option>${ids.map(i=>`<option value="${i}" ${v===i?"selected":""}>${nm(i)}</option>`).join("")}</select>`;
+  $("#app").innerHTML=`<h1>آمار و تحلیل</h1><div class="card"><div class="row"><select id="fr">${[["all","همه زمان‌ها"],["30","۳۰ روز اخیر"],["90","۹۰ روز اخیر"],["365","یک سال اخیر"]].map(([k,n])=>`<option value="${k}" ${f.range===k?"selected":""}>${n}</option>`).join("")}</select><select id="fk">${[["all","همه بازی‌ها"],["cash","فقط نقدی"],["tour","فقط مسابقه"]].map(([k,n])=>`<option value="${k}" ${f.kind===k?"selected":""}>${n}</option>`).join("")}</select></div>${sel_("fp",f.pl)}
+  <p class="mu">فقط بازی‌ها و مسابقه‌های بسته‌شده حساب می‌شوند. ساعت بازی = مدت جلسه (از شروع تا بستن).</p></div>
+  ${S.length?`<div class="card"><h2>${f.pl?nm(f.pl):"آمار باشگاه"}</h2>${f.pl?row(pstats(S.filter(x=>x.pid===f.pl))):hl("تعداد بازی و مسابقه",fa(new Set(S.map(x=>x.kind+x.ref)).size))+hl("تعداد بازیکنان",fa(ids.length))+hl("مجموع سرمایه‌گذاری",fa(S.reduce((m,x)=>m+x.invested,0)))+hl("مجموع بازگشت (Cash-out و جوایز)",fa(S.reduce((m,x)=>m+x.invested+x.net,0)))}</div>
+  <div class="card"><h2>سود و ضرر بازیکنان</h2>${bars(per.map(x=>({l:nm(x.id),v:x.s.net})))}</div>
+  <div class="card"><h2>ماهانه: سرمایه‌گذاری و بازگشت</h2>${Object.entries(mon).map(([k,v])=>`<div class="li"><span>${k} <span class="mu">(${fa(v.n.size)} بازی)</span></span><span class="num">${fa(v.i)} ← ${fa(v.o)}</span></div>`).join("")}</div>
+  <div class="card"><h2>عملکرد بر اساس نوع بازی</h2>${bars(Object.entries(byType).map(([l,v])=>({l,v})))}<h2 style="margin-top:12px">روزهای هفته ${f.pl?"":"(همه بازیکنان)"}</h2>${bars(wd.map((l,i)=>({l,v:wdPl[i]})))}</div>
+  <div class="card"><h2>مقایسه دو بازیکن</h2><div class="row">${sel_("fa_",f.a)}${sel_("fb",f.b)}</div>${f.a&&f.b&&f.a!==f.b?`<div class="li"><span>جلسات مشترک</span><b>${fa(common.length)}</b></div><div class="li"><span>Head-to-Head (نتیجه بهتر در جلسه)</span><b>${nm(f.a)} ${fa(h2h[0])} — ${fa(h2h[1])} ${nm(f.b)}</b></div><div class="li"><span>سود خالص کل</span><b>${fa(pstats(A).net)} — ${fa(pstats(B).net)}</b></div><div class="li"><span>Win Rate</span><b>${pct(pstats(A).winRate)} — ${pct(pstats(B).winRate)}</b></div><div class="li"><span>ROI</span><b>${pct(pstats(A).roi)} — ${pct(pstats(B).roi)}</b></div>`:""}</div>
+  <div class="card"><h2>تالار افتخارات</h2>${bc?hl("بهترین بازیکن نقدی",nm(bc.id)):""}${bt?hl("بهترین بازیکن مسابقه",nm(bt.id)):""}${per[0]?hl("بیشترین سود",nm(per[0].id)+" — "+fa(per[0].s.net)):""}${bw&&bw.s.bigWin?hl("بزرگ‌ترین برد",nm(bw.id)+" — "+fa(bw.s.bigWin)):""}${bs?hl("بهترین برد متوالی",nm(bs.id)+" — "+fa(bs.s.winStreak)):""}${bn?hl("بیشترین تعداد بازی",nm(bn.id)+" — "+fa(bn.s.n)):""}${champs.length?"<h2 style='margin-top:10px'>قهرمان فصل‌ها</h2>"+champs.map(c=>`<div class="li">${c}</div>`).join(""):""}</div>`:'<div class="card"><p class="mu">هنوز بازی یا مسابقه بسته‌شده‌ای در این بازه نیست.</p></div>'}`;
+  const sv=(id,k)=>{const e=$("#"+id);if(e)e.onchange=()=>{f[k]=e.value;go("stats")}};sv("fr","range");sv("fk","kind");sv("fp","pl");sv("fa_","a");sv("fb","b");
+},
+async report(){
+  const[P,Lg,G,Ex,Pay,Tn]=await Promise.all(["players","ledger","games","expenses","payments","tournaments"].map(getAll)),S=buildSessions(Lg,G,Tn),{parts,bal}=calcBalances(P,Lg,G,Ex,Pay,Tn),nm=(id)=>id==="club"?"باشگاه":esc((P.find(x=>x.id===id)||{}).nick||(P.find(x=>x.id===id)||{}).first||"؟");
+  const all=pstats(S),sess=new Set(S.map(x=>x.kind+x.ref)).size,rows=P.map(p=>({p,s:pstats(S.filter(x=>x.pid===p.id))})).filter(r=>r.s.n).sort((a,b)=>b.s.net-a.s.net);
+  $("#app").innerHTML=`<div class="row noprint"><button class="gold" onclick="window.print()">چاپ / ذخیره PDF</button><button class="ghost" onclick="go('settings')">بازگشت</button></div>
+  <h1>گزارش باشگاه پوکر</h1><p class="mu">تاریخ تهیه: ${jd(Date.now())}</p>
+  <div class="card"><h2>خلاصه</h2><div class="li"><span>بازیکنان</span><b>${fa(P.length)}</b></div><div class="li"><span>بازی و مسابقه بسته‌شده</span><b>${fa(sess)}</b></div><div class="li"><span>مجموع سرمایه‌گذاری</span><b>${fa(all.inv)}</b></div><div class="li"><span>هزینه‌های ثبت‌شده (فعال)</span><b>${fa(Ex.filter(e=>e.status==="active").reduce((m,e)=>m+e.amount,0))}</b></div><div class="li"><span>پرداخت‌های ثبت‌شده (فعال)</span><b>${fa(Pay.filter(y=>y.status==="active").reduce((m,y)=>m+y.amount,0))}</b></div></div>
+  <div class="card"><h2>عملکرد بازیکنان</h2><table class="rp"><tr><th>بازیکن</th><th>بازی</th><th>سود خالص</th><th>Win Rate</th><th>ROI</th></tr>${rows.map(r=>`<tr><td>${nm(r.p.id)}</td><td>${fa(r.s.n)}</td><td class="num">${fa(r.s.net)}</td><td>${pct(r.s.winRate)}</td><td>${pct(r.s.roi)}</td></tr>`).join("")||'<tr><td colspan="5" class="mu">داده‌ای نیست</td></tr>'}</table></div>
+  <div class="card"><h2>طلب و بدهی</h2><table class="rp"><tr><th>حساب</th><th>نتیجه بازی‌ها</th><th>سهم هزینه</th><th>پرداخت/دریافت</th><th>مانده</th></tr>${Object.entries(parts).map(([id,q])=>`<tr><td>${nm(id)}</td><td class="num">${fa(q.game)}</td><td class="num">${fa(q.exp)}</td><td class="num">${fa(q.paid)} / ${fa(q.recv)}</td><td class="num"><b>${fa(bal[id])}</b></td></tr>`).join("")}</table><p class="mu">مثبت = طلب، منفی = بدهی</p></div>`;
+},
+async cal(){
+  const C=(await getAll("schedule")).sort((a,b)=>a.dt-b.dt),now=Date.now(),up=C.filter(x=>x.status==="active"&&x.dt>=now),past=C.filter(x=>!(x.status==="active"&&x.dt>=now)).reverse();
+  const li=(x)=>`<div class="li ${x.status!=="active"?"rv":""}"><div><b>${esc(x.title)}</b><br><span class="mu">${jd(x.dt)} ${esc(x.note||"")}</span></div>${x.status==="active"&&x.dt>=now?`<button class="sm ghost" data-c="${x.id}">لغو</button>`:""}</div>`;
+  $("#app").innerHTML=`<h1>تقویم جلسات</h1><div class="card"><h2>جلسه جدید</h2><input id="ct" placeholder="عنوان (مثلاً بازی جمعه)"><div class="row"><input id="cd" type="date"><input id="ch" type="time" value="21:00"></div><input id="cn" placeholder="توضیحات (اختیاری)"><button class="gold" id="ca" style="width:100%">ثبت</button><p id="err" class="neg"></p></div>
+  <div class="card"><h2>جلسات آینده</h2>${up.map(li).join("")||'<p class="mu">جلسه‌ای برنامه‌ریزی نشده.</p>'}</div>${past.length?`<div class="card"><h2>گذشته و لغوشده</h2>${past.map(li).join("")}</div>`:""}`;
+  $("#ca").onclick=()=>{const E=$("#err"),d=$("#cd").value,h=$("#ch").value||"21:00",dt=new Date(d+"T"+h).getTime();
+    if(!d||!Number.isFinite(dt)){E.textContent="تاریخ را انتخاب کنید.";return}
+    putRec("schedule",{id:uid(),title:$("#ct").value.trim()||"جلسه بازی",dt,note:$("#cn").value.trim(),status:"active"},"schedule.add").then(()=>go("cal")).catch(x=>E.textContent="ذخیره نشد: "+x.message)};
+  $("#app").onclick=(e)=>{const id=e.target.dataset.c;if(id&&confirm("این جلسه لغو شود؟"))setStatus("schedule",id,"schedule.cancel").then(()=>go("cal")).catch(x=>$("#err").textContent="ذخیره نشد: "+x.message)};
+},
+/* Public (TV) view: shows only what the admin ticks; never shows debts, balances or per-player money. */
+async live(){
+  const T=(await getAll("tournaments")).filter(x=>x.status==="active"),lv=window._lv||(window._lv={id:null,pool:false,chips:true,next:true});
+  const t=T.find(x=>x.id===lv.id)||T[0];
+  if(!t){$("#app").innerHTML='<div class="card"><p class="mu">مسابقه فعالی وجود ندارد.</p><button onclick="go(\'tour\')">بازگشت</button></div>';return}
+  const V=tview(t),L=(l)=>l?(l.brk?"استراحت":fa(l.sb)+" / "+fa(l.bb)+(l.ante?" — Ante "+fa(l.ante):"")):"—";
+  try{navigator.wakeLock&&navigator.wakeLock.request("screen")}catch{}
+  $("#app").innerHTML=`<div style="text-align:center"><h1>${esc(t.name)}</h1><div class="mu" id="lt">سطح</div><div id="lr" class="num" style="font-size:min(26vw,150px);font-weight:700;color:var(--gold);line-height:1.1">00:00</div><div id="lb" style="font-size:min(9vw,48px)"></div>${lv.next?'<div class="mu" id="ln" style="font-size:20px"></div>':""}
+  <div class="card" style="margin-top:16px;font-size:20px"><div class="li"><span>بازیکنان باقی‌مانده</span><b>${fa(V.live.length)}</b></div>${lv.chips?`<div class="li"><span>میانگین استک</span><b>${fa(V.avg)}</b></div><div class="li"><span>مجموع چیپ</span><b>${fa(V.chips)}</b></div>`:""}${lv.pool?`<div class="li"><span>Prize Pool</span><b>${fa(V.pool)}</b></div>`:""}</div></div>
+  <div class="card noprint"><div class="row"><label><input type="checkbox" id="lp" ${lv.pool?"checked":""}>نمایش Prize Pool</label><label><input type="checkbox" id="lc2" ${lv.chips?"checked":""}>نمایش چیپ‌ها</label><label><input type="checkbox" id="lx" ${lv.next?"checked":""}>سطح بعدی</label></div><div class="row" style="margin-top:8px"><button id="lf">تمام‌صفحه</button><button class="ghost" id="lq">خروج</button></div><p class="mu">فقط موارد انتخاب‌شده نمایش داده می‌شوند. بدهی و حساب‌ها هیچ‌وقت نمایش داده نمی‌شوند. این نما فقط روی همین دستگاه کار می‌کند (مثلاً با Cast یا کابل HDMI).</p></div>`;
+  const upd=()=>{const q=tnow(t,Date.now());$("#lr").textContent=mmss(q.rem);$("#lt").textContent="سطح "+fa(q.idx+1)+" از "+fa(t.levels.length);$("#lb").textContent=L(t.levels[q.idx]);if($("#ln"))$("#ln").textContent="بعدی: "+L(t.levels[q.idx+1])};upd();tick=setInterval(upd,500);
+  const sv=(id,k)=>$("#"+id).onchange=(e)=>{lv[k]=e.target.checked;lv.id=t.id;go("live")};sv("lp","pool");sv("lc2","chips");sv("lx","next");
+  $("#lf").onclick=()=>document.documentElement.requestFullscreen?.();$("#lq").onclick=()=>{document.fullscreenElement&&document.exitFullscreen();go("tour")};
+},
+async acct(){
+  const[P,Lg,G,Ex,Pay,Tn]=await Promise.all(["players","ledger","games","expenses","payments","tournaments"].map(getAll));
+  const{parts,bal}=calcBalances(P,Lg,G,Ex,Pay,Tn),nm=(id)=>id==="club"?"باشگاه":esc((P.find(x=>x.id===id)||{}).nick||(P.find(x=>x.id===id)||{}).first||"؟");
+  const ids=[...P.map(p=>p.id),"club"],act=P.filter(p=>p.active),st=settleList(bal),total=Object.values(bal).reduce((a,b)=>a+b,0);
+  const opts=ids.map(id=>`<option value="${id}">${nm(id)}</option>`).join("");
+  $("#app").innerHTML=`<h1>حساب و تسویه</h1>
+  ${total?`<div class="warn bad">مجموع حساب‌ها صفر نیست (${fa(total)}). معمولاً یعنی بازی‌ای با اختلاف حساب بسته شده است.</div>`:""}
+  <div class="card"><h2>وضعیت حساب‌ها</h2><p class="mu">فقط بازی‌ها و مسابقه‌های بسته‌شده حساب می‌شوند. مثبت = طلب، منفی = بدهی.</p>
+  ${ids.map(id=>{const q=parts[id],b=bal[id];return`<div class="li"><div><b>${nm(id)}</b><br><span class="mu">${id==="club"?"هزینه‌ها: "+fa(q.exp):"نتیجه بازی‌ها: "+fa(q.game)+" — سهم هزینه: "+fa(q.exp)}<br>پرداخت‌کرده: ${fa(q.paid)} — دریافت‌کرده: ${fa(q.recv)}</span></div><b class="num ${b>0?"pos":b<0?"neg":""}">${fa(b)}</b></div>`}).join("")}</div>
+  <div class="card"><h2>پیشنهاد تسویه</h2>${st.length?st.map((x,i)=>`<div class="li"><span>${nm(x.from)} ← به ${nm(x.to)}: <b class="num">${fa(x.amount)}</b></span><button class="sm gold" data-sf="${i}">ثبت پرداخت</button></div>`).join(""):'<p class="mu">حساب همه صاف است.</p>'}
+  <p class="mu">برنامه فقط پرداخت را ثبت می‌کند و پولی جابه‌جا نمی‌کند.</p></div>
+  <div class="card"><h2>ثبت پرداخت</h2><div class="row"><select id="yf">${opts}</select><select id="yt">${opts}</select></div>
+  <input id="ya" class="num" inputmode="numeric" placeholder="مبلغ (تومان)"><select id="ym">${Object.entries(METHODS).map(([k,n])=>`<option value="${k}">${n}</option>`).join("")}</select><input id="yn" placeholder="توضیحات">
+  <p class="mu">پرداخت‌کننده در سمت راست، دریافت‌کننده در سمت چپ. پرداخت جزئی هم مجاز است.</p><button class="gold" id="yb" style="width:100%">ثبت پرداخت</button></div>
+  <div class="card"><h2>هزینه جانبی</h2><select id="eg"><option value="">بدون بازی</option>${G.map(g=>`<option value="${g.id}">${esc(g.name)}</option>`).join("")}</select>
+  <div class="row"><select id="et">${ETYPES.map(t=>`<option>${t}</option>`).join("")}</select><input id="ea" class="num" inputmode="numeric" placeholder="مبلغ کل"></div>
+  <select id="em"><option value="all">تقسیم مساوی بین همه بازیکنان فعال</option><option value="selected">مساوی بین افراد انتخاب‌شده</option><option value="percent">درصدی</option><option value="fixed">مبلغ مشخص برای هر نفر</option></select>
+  ${act.map(p=>`<div class="li"><label><input type="checkbox" data-ec="${p.id}" checked>${nm(p.id)}</label><input class="num" data-ev="${p.id}" placeholder="درصد/مبلغ" style="width:40%;margin:0"></div>`).join("")}
+  <button class="gold" id="eb" style="width:100%;margin-top:8px">ثبت هزینه</button></div>
+  <p id="err" class="neg"></p>
+  <div class="card"><h2>تاریخچه پرداخت‌ها</h2>${Pay.length?[...Pay].sort((a,b)=>b.ts-a.ts).map(y=>`<div class="li ${y.status==="reversed"?"rv":""}"><div>${nm(y.from)} ← ${nm(y.to)}<br><span class="mu">${jd(y.ts)} — ${METHODS[y.method]||""} ${esc(y.note||"")}</span></div><div><b class="num">${fa(y.amount)}</b>${y.status==="active"?`<br><button class="sm ghost" data-rp="${y.id}">معکوس</button>`:""}</div></div>`).join(""):'<p class="mu">پرداختی ثبت نشده.</p>'}</div>
+  <div class="card"><h2>تاریخچه هزینه‌ها</h2>${Ex.length?[...Ex].sort((a,b)=>b.ts-a.ts).map(e=>`<div class="li ${e.status==="reversed"?"rv":""}"><div>${esc(e.title)}<br><span class="mu">${jd(e.ts)} — ${Object.entries(e.shares).map(([id,a])=>nm(id)+" "+fa(a)).join("، ")}</span></div><div><b class="num">${fa(e.amount)}</b>${e.status==="active"?`<br><button class="sm ghost" data-re="${e.id}">معکوس</button>`:""}</div></div>`).join(""):'<p class="mu">هزینه‌ای ثبت نشده.</p>'}</div>`;
+  const E=$("#err"),fail=(x)=>{E.textContent="ذخیره نشد؛ ثبت انجام نشد: "+x.message};
+  const pay=(from,to,amount,method,note)=>putRec("payments",{id:uid(),from,to,amount,method,note,ts:Date.now(),status:"active"},"payment.add").then(()=>go("acct")).catch(fail);
+  $("#yb").onclick=()=>{const a=parseMoney($("#ya").value),f=$("#yf").value,t=$("#yt").value;
+    if(f===t){E.textContent="پرداخت‌کننده و دریافت‌کننده یکی است.";return}
+    if(!a){E.textContent="مبلغ باید یک عدد صحیح مثبت باشد.";return}
+    if(a>Math.max(0,-bal[f])&&!confirm("مبلغ از بدهی فعلی "+nm(f)+" بیشتر است. ثبت شود؟"))return;
+    pay(f,t,a,$("#ym").value,$("#yn").value.trim())};
+  $("#eb").onclick=()=>{const total=parseMoney($("#ea").value),mode=$("#em").value;
+    if(!total){E.textContent="مبلغ کل باید یک عدد صحیح مثبت باشد.";return}
+    const ids=mode==="all"?act.map(p=>p.id):[...document.querySelectorAll("[data-ec]")].filter(c=>c.checked).map(c=>c.dataset.ec),vals={};
+    document.querySelectorAll("[data-ev]").forEach(i=>vals[i.dataset.ev]=i.value);
+    const r=splitExpense(total,mode,ids,vals);if(r.error){E.textContent=r.error;return}
+    putRec("expenses",{id:uid(),gameId:$("#eg").value||null,title:$("#et").value,amount:total,mode,shares:r.shares,ts:Date.now(),status:"active"},"expense.add").then(()=>go("acct")).catch(fail)};
+  $("#app").onclick=(e)=>{const d=e.target.dataset;
+    if(d.sf!==undefined){const x=st[d.sf];if(confirm(nm(x.from)+" مبلغ "+fa(x.amount)+" به "+nm(x.to)+" پرداخت کرده است؟"))pay(x.from,x.to,x.amount,"cash","تسویه پیشنهادی")}
+    if(d.rp&&confirm("این پرداخت معکوس شود؟ در تاریخچه می‌ماند."))setStatus("payments",d.rp,"payment.reverse").then(()=>go("acct")).catch(fail);
+    if(d.re&&confirm("این هزینه معکوس شود؟ در تاریخچه می‌ماند."))setStatus("expenses",d.re,"expense.reverse").then(()=>go("acct")).catch(fail)};
+},
+async ledger(){
+  const{P,Lg}=await playerBalances(),name=(id)=>{const p=P.find(x=>x.id===id);return p?esc(p.nick||p.first):"؟"};
+  const act=P.filter(p=>p.active);
+  $("#app").innerHTML=`<h1>دفتر کل</h1><div class="card"><h2>ثبت سریع</h2>
+  ${act.length?`<select id="p">${act.map(p=>`<option value="${p.id}">${esc(p.nick||p.first)}</option>`).join("")}</select>
+  <div class="row">${Object.entries(TYPES).map(([k,n])=>`<button class="ghost" data-ty="${k}">${n}</button>`).join("")}</div>
+  <input id="a" inputmode="numeric" placeholder="مبلغ (تومان)" class="num" style="margin-top:8px"><input id="nt" placeholder="توضیحات (اختیاری)">
+  <button class="gold" id="ok" style="width:100%">ثبت</button>`:'<p class="mu">اول از بخش بازیکنان یک بازیکن فعال اضافه کنید.</p>'}<p id="err" class="neg"></p></div>
+  <div class="card">${Lg.length?[...Lg].sort((a,b)=>b.ts-a.ts).map(x=>`<div class="li ${x.status==="reversed"?"rv":""}"><div>${name(x.playerId)} — ${TYPES[x.type]}${x.reversal?" (معکوس)":""}<br><span class="mu">${jd(x.ts)} ${esc(x.note||"")}</span></div>
+  <div><b class="num">${fa(x.amount)}</b>${x.status==="active"?`<br><button class="sm ghost" data-rv="${x.id}">معکوس</button>`:""}</div></div>`).join(""):'<p class="mu">تراکنشی ثبت نشده.</p>'}</div>`;
+  let ty="buyin";const hl=()=>document.querySelectorAll("[data-ty]").forEach(b=>b.classList.toggle("gold",b.dataset.ty===ty));hl();
+  $("#app").onclick=async(e)=>{
+    if(e.target.dataset.ty){ty=e.target.dataset.ty;hl()}
+    if(e.target.dataset.rv&&confirm("این تراکنش معکوس شود؟ (حذف نمی‌شود و در تاریخچه می‌ماند)")){
+      try{await reverseEntry(e.target.dataset.rv);go("ledger")}catch(x){$("#err").textContent="ذخیره نشد: "+x.message}}};
+  if($("#ok"))$("#ok").onclick=async()=>{const amt=amtFor($("#a").value,ty);
+    if(amt===null){$("#err").textContent="مبلغ باید یک عدد صحیح مثبت باشد (برای Cash-out صفر هم مجاز است).";return}
+    try{await addEntry({id:uid(),playerId:$("#p").value,gameId:null,type:ty,amount:amt,ts:Date.now(),note:$("#nt").value.trim(),status:"active"});go("ledger")}
+    catch(x){$("#err").textContent="ذخیره نشد؛ ثبت انجام نشد: "+x.message}};
+},
+async settings(){
+  const last=await getSet("lastBackup"),pst=await (navigator.storage?.persisted?.()??false),est=await (navigator.storage?.estimate?.()??{});
+  $("#app").innerHTML=`<h1>تنظیمات و پشتیبان</h1>
+  <div class="card"><h2>ماندگاری اطلاعات</h2>
+  <p>${pst?'<span class="pos">ذخیره‌سازی پایدار فعال است.</span>':'<span class="neg">مرورگر ذخیره‌سازی پایدار را تأیید نکرده است.</span> بدون آن، در کمبود حافظه ممکن است اطلاعات پاک شود. برنامه را روی صفحه اصلی نصب کنید و پشتیبان بگیرید.'}</p>
+  ${pst?"":'<button id="ps">درخواست دوباره</button>'}
+  <p class="mu">فضای استفاده‌شده: ${est.usage?fa(Math.round(est.usage/1024)):"؟"} کیلوبایت</p></div>
+  <div class="card"><h2>پشتیبان‌گیری</h2><p class="mu">آخرین پشتیبان: ${last?jd(last.ts)+" — "+fa(last.players)+" بازیکن، "+fa(last.entries)+" تراکنش":"هنوز ندارید"}</p>
+  <button class="gold" id="bk" style="width:100%">پشتیبان‌گیری کامل</button></div>
+  <div class="card"><h2>بازیابی</h2><input type="file" id="rf" accept="application/json,.json"><div id="rp"></div></div>
+  <div class="card"><h2>گزارش و خروجی</h2><select id="xt">${Object.entries(XNAMES).map(([k,n])=>`<option value="${k}">${n}</option>`).join("")}</select><div class="row"><button class="ghost" id="xc">CSV</button><button class="ghost" id="xe">Excel</button></div><button class="ghost" id="xp" style="width:100%;margin-top:8px">گزارش چاپی / ذخیره PDF</button><p class="mu">فایل Excel با اکسل و Google Sheets باز می‌شود؛ اکسل ممکن است یک هشدار فرمت نشان دهد.</p></div>
+  <div class="card"><h2>آزمون محاسبات</h2><p class="mu">مثال چهار بازیکن شما را در حافظه موقت اجرا می‌کند و به اطلاعات واقعی دست نمی‌زند.</p><button id="st" class="ghost" style="width:100%">اجرا</button><div id="sr"></div></div>
+  <div class="card"><h2>تغییر رمز</h2><input id="np" type="password" inputmode="numeric" maxlength="8" placeholder="رمز جدید" class="num"><button id="cp">تغییر رمز</button> <button class="ghost" id="lk">قفل برنامه</button><p id="pm"></p></div>`;
+  if($("#ps"))$("#ps").onclick=async()=>{await navigator.storage.persist();go("settings")};
+  $("#bk").onclick=doBackup;$("#rf").onchange=prepareRestore;$("#xc").onclick=()=>exportTable("csv");$("#xe").onclick=()=>exportTable("xls");$("#xp").onclick=()=>go("report");$("#st").onclick=selfTest;$("#lk").onclick=showLock;
+  $("#cp").onclick=async()=>{const p=$("#np").value;if(!/^\d{4,8}$/.test(p)){$("#pm").textContent="رمز باید ۴ تا ۸ رقم باشد.";return}await setPin(p);$("#pm").textContent="رمز تغییر کرد."};
+}};
+
+/* ---------- Tournament engine (shared by Tournament and Sit & Go) ---------- */
+const TKINDS={tournament:"Tournament",sitngo:"Sit & Go"};
+const DEF_BLINDS="25 50 0 15\n50 100 0 15\n75 150 0 15\n100 200 25 15\nbreak 10\n150 300 50 15\n200 400 50 15\n300 600 75 15\n400 800 100 15\n600 1200 200 15";
+function parseLevels(txt){const out=[];let n=0;
+  for(const raw of txt.split("\n")){const l=toLat(raw).trim();n++;if(!l)continue;
+    const b=l.match(/^(?:break|استراحت)\s+(\d+)$/i);if(b&&+b[1]>0){out.push({brk:true,min:+b[1],sb:0,bb:0,ante:0});continue}
+    const a=l.split(/[\s,\/]+/).map(Number);
+    if(a.length!==4||a.some(x=>!Number.isInteger(x)||x<0)||!a[1]||!a[3])return{error:"خط "+n+" نامعتبر است. قالب: SB BB Ante دقیقه — یا: break دقیقه"};
+    out.push({brk:false,sb:a[0],bb:a[1],ante:a[2],min:a[3]})}
+  return out.length?{levels:out}:{error:"حداقل یک سطح بلایند لازم است."};}
+/* Timer is derived from (idx, rem, since): no per-second writes, survives reload/phone restarts of the page. */
+function tnow(t,now){let{idx,rem,since}=t.timer,run=since!==null;
+  if(run){let el=now-since;while(el>=rem&&idx<t.levels.length-1){el-=rem;idx++;rem=t.levels[idx].min*60000}
+    if(el>=rem){rem=0;run=false}else rem-=el}
+  return{idx,rem,run}}
+const mmss=(ms)=>{const q=Math.ceil(ms/1000);return String(Math.floor(q/60)).padStart(2,"0")+":"+String(q%60).padStart(2,"0")};
+function tview(t){const a=t.entries.filter(x=>x.status==="active"),d=t.adds.filter(x=>x.status==="active"),live=a.filter(x=>!x.out);
+  const chips=a.reduce((m,x)=>m+x.chips,0)+d.reduce((m,x)=>m+x.chips,0),pool=a.reduce((m,x)=>m+x.amount,0)+d.reduce((m,x)=>m+x.amount,0);
+  return{a,d,live,chips,pool,avg:live.length?Math.round(chips/live.length):0}}
+function tplaces(t){const{a,live}=tview(t),last={},place={};
+  a.filter(x=>x.out).forEach(x=>{if(!last[x.playerId]||x.out.ts>=last[x.playerId].ts)last[x.playerId]=x.out});
+  const liveIds=new Set(live.map(x=>x.playerId));Object.entries(last).forEach(([id,o])=>{if(!liveIds.has(id))place[id]=o.place});
+  if(live.length===1)place[live[0].playerId]=1;return place}
+function tprizes(t,pool){const pc=t.cfg.payout,sh=pc.map(x=>Math.floor(pool*x/100));let r=pool-sh.reduce((m,x)=>m+x,0);sh[0]+=r;const o={};sh.forEach((v,i)=>o[i+1]=v);return o}
+function tresults(t,prizes){const{a,d,live}=tview(t),place=tplaces(t),res={},ids=new Set([...a.map(x=>x.playerId),...d.map(x=>x.playerId)]);
+  ids.forEach(id=>res[id]={place:place[id]||null,invested:0,fee:0,prize:0,bounty:0,net:0});
+  a.forEach(x=>{const r=res[x.playerId];r.invested+=x.amount+x.fee+x.bounty;r.fee+=x.fee});
+  d.forEach(x=>res[x.playerId].invested+=x.amount);
+  a.filter(x=>x.out&&x.out.by&&res[x.out.by]).forEach(x=>res[x.out.by].bounty+=x.bounty);
+  live.forEach(x=>res[x.playerId].bounty+=x.bounty);   /* survivor keeps own bounty */
+  Object.values(res).forEach(r=>{r.prize=r.place?(prizes[r.place]||0):0;r.net=r.prize+r.bounty-r.invested});return res}
+const updT=(id,fn,act)=>tx(["tournaments","audit"],"readwrite",t=>{const s=t.objectStore("tournaments"),r=s.get(id);r.onsuccess=()=>{const o=r.result;if(o.status==="closed")return;fn(o);s.put(o);logAudit(t,act,{id})}});
+const money0=(v)=>{const x=String(v).trim();return x===""?0:parseMoney(x)};
+let curT=null,finOpen=false;
+
+/* ---------- Sessions, stats, league scoring (all derived from source records; nothing stored twice) ---------- */
+function buildSessions(Lg,G,Tn){const S=[];
+  G.filter(g=>g.status==="closed").forEach(g=>{const by={};Lg.filter(x=>x.gameId===g.id&&x.status==="active").forEach(x=>{const r=by[x.playerId]=by[x.playerId]||{i:0,o:0};if(x.type==="cashout")r.o+=x.amount;else r.i+=x.amount});
+    Object.entries(by).forEach(([pid,r])=>S.push({pid,kind:"cash",ref:g.id,type:g.kind,ts:g.closedAt||g.ts,dur:Math.max(0,(g.closedAt||g.ts)-g.ts),invested:r.i,net:r.o-r.i,place:null}))});
+  Tn.filter(t=>t.status==="closed"&&t.results).forEach(t=>Object.entries(t.results).forEach(([pid,r])=>S.push({pid,kind:"tour",ref:t.id,type:t.gameType,ts:t.closedAt||t.ts,dur:Math.max(0,(t.closedAt||t.ts)-t.ts),invested:r.invested,net:r.net,place:r.place})));
+  return S.sort((a,b)=>a.ts-b.ts)}
+const ratio=(a,b)=>b?a/b:null;   /* undefined when denominator is 0 — never shown as a fake zero */
+function pstats(ses){let w=0,l=0,d=0,net=0,inv=0,dur=0,bw=null,bl=null,cw=0,cl=0,mw=0,ml=0;
+  ses.forEach(x=>{net+=x.net;inv+=x.invested;dur+=x.dur;
+    if(x.net>0){w++;cw++;cl=0;bw=Math.max(bw??0,x.net)}else if(x.net<0){l++;cl++;cw=0;bl=Math.min(bl??0,x.net)}else{d++;cw=0;cl=0}
+    mw=Math.max(mw,cw);ml=Math.max(ml,cl)});
+  const n=ses.length,h=dur/36e5;return{n,w,l,d,net,inv,winRate:ratio(w,n),roi:ratio(net,inv),avg:ratio(net,n),bigWin:bw,bigLoss:bl,winStreak:mw,loseStreak:ml,hours:h,perHour:h>0?net/h:null}}
+const pct=(v)=>v===null?"نامشخص":fa(Math.round(v*1000)/10)+"٪",num=(v)=>v===null?"نامشخص":fa(Math.round(v));
+function bars(items){const m=Math.max(1,...items.map(i=>Math.abs(i.v)));return items.length?items.map(i=>`<div class="bar"><span>${esc(i.l)}</span><i style="width:${Math.round(Math.abs(i.v)/m*55)+1}%;background:${i.v<0?"var(--red)":"var(--gl)"}"></i><span class="num">${fa(i.v)}</span></div>`).join(""):'<p class="mu">داده‌ای نیست.</p>'}
+/* League points are computed from the live source results, so correcting an old result re-ranks the table automatically. */
+function evResults(ev,Lg,G,Tn){
+  if(ev.type==="game"){const g=G.find(x=>x.id===ev.refId);if(!g||g.status!=="closed")return null;const by={};Lg.filter(x=>x.gameId===g.id&&x.status==="active").forEach(x=>by[x.playerId]=(by[x.playerId]||0)+(x.type==="cashout"?x.amount:-x.amount));
+    const arr=Object.entries(by).map(([pid,net])=>({pid,net})).sort((a,b)=>b.net-a.net);arr.forEach((r,i)=>r.place=i&&arr[i-1].net===r.net?arr[i-1].place:i+1);return arr}
+  const t=Tn.find(x=>x.id===ev.refId);if(!t||!t.results)return null;return Object.entries(t.results).map(([pid,r])=>({pid,net:r.net,place:r.place||99}))}
+const nums=(s)=>toLat(s).split(/[,\s]+/).filter(Boolean).map(Number);
+function leaguePoints(L,rs,ev){const out={},sc=L.scoring,rk=nums(sc.rank),wl=nums(sc.wl);
+  (rs||[]).forEach(r=>{if(!L.players.includes(r.pid))return;let p=0;const R=rk[r.place-1]||0,W=r.net>0?wl[0]:r.net<0?wl[2]:wl[1];
+    if(sc.mode==="rank")p=R;else if(sc.mode==="winloss")p=W||0;else if(sc.mode==="profit")p=Math.round(r.net/sc.unit);else if(sc.mode==="combined")p=R+(W||0);else p=Number((ev.manual||{})[r.pid])||0;out[r.pid]=p});
+  if(sc.mode==="manual")L.players.forEach(pid=>{if(out[pid]===undefined&&(ev.manual||{})[pid])out[pid]=Number(ev.manual[pid])||0});
+  return out}
+function standings(L,Lg,G,Tn){const T={};L.players.forEach(pid=>T[pid]={pid,pts:0,net:0,n:0});
+  L.events.forEach(ev=>{const rs=evResults(ev,Lg,G,Tn),pts=leaguePoints(L,rs,ev);(rs||[]).forEach(r=>{if(T[r.pid]){T[r.pid].net+=r.net;T[r.pid].n++}});Object.entries(pts).forEach(([pid,p])=>{if(T[pid])T[pid].pts+=p})});
+  return Object.values(T).sort((a,b)=>b.pts-a.pts||b.net-a.net)}
+let curL=null;
+
+/* ---------- Accounting ---------- */
+const toLat=(v)=>String(v).replace(/[۰-۹]/g,d=>"۰۱۲۳۴۵۶۷۸۹".indexOf(d)).replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/٫/g,".");
+const METHODS={cash:"نقدی",card:"کارت به کارت",other:"سایر"},ETYPES=["غذا","نوشیدنی","اجاره محل","انعام","سایر"];
+/* balance > 0 = طلب (is owed), < 0 = بدهی. Three separate things: game result, expense share, real payments. */
+function calcBalances(P,Lg,G,Ex,Pay,Tn=[]){
+  const closed=new Set(G.filter(g=>g.status==="closed").map(g=>g.id)),parts={};
+  [...P.map(p=>p.id),"club"].forEach(id=>parts[id]={game:0,exp:0,paid:0,recv:0});
+  Lg.filter(x=>x.status==="active"&&closed.has(x.gameId)&&parts[x.playerId]).forEach(x=>parts[x.playerId].game+=effect(x.type,x.amount));
+  Ex.filter(e=>e.status==="active").forEach(e=>Object.entries(e.shares).forEach(([id,a])=>{if(parts[id])parts[id].exp+=a;parts.club.exp+=a}));
+  Pay.filter(y=>y.status==="active"&&parts[y.from]&&parts[y.to]).forEach(y=>{parts[y.from].paid+=y.amount;parts[y.to].recv+=y.amount});
+  Tn.filter(t=>t.status==="closed"&&t.results).forEach(t=>Object.entries(t.results).forEach(([id,r])=>{if(parts[id]){parts[id].game+=r.prize+r.bounty-r.invested;parts.club.exp+=r.fee}}));
+  const bal={};for(const[id,q]of Object.entries(parts))bal[id]=id==="club"?q.exp+q.paid-q.recv:q.game-q.exp+q.paid-q.recv;
+  return{parts,bal};
+}
+/* Greedy matching of largest creditor with largest debtor (few transfers; minimal count is NP-hard in general). */
+function settleList(bal){
+  const c=[],d=[];Object.entries(bal).forEach(([id,v])=>{if(v>0)c.push([id,v]);else if(v<0)d.push([id,-v])});
+  const out=[];c.sort((a,b)=>b[1]-a[1]);d.sort((a,b)=>b[1]-a[1]);
+  while(c.length&&d.length){const t=Math.min(c[0][1],d[0][1]);out.push({from:d[0][0],to:c[0][0],amount:t});c[0][1]-=t;d[0][1]-=t;if(!c[0][1])c.shift();if(!d[0][1])d.shift();c.sort((a,b)=>b[1]-a[1]);d.sort((a,b)=>b[1]-a[1])}
+  return out;
+}
+/* Integer split; leftover units go to the largest weights. Returns {shares} or {error}. */
+function splitExpense(total,mode,ids,vals){
+  if(!ids.length)return{error:"حداقل یک نفر را انتخاب کنید."};
+  const sh={};
+  if(mode==="all"||mode==="selected"){const b=Math.floor(total/ids.length);let r=total-b*ids.length;ids.forEach(id=>{sh[id]=b+(r>0?1:0);r--})}
+  else if(mode==="percent"){const bp=ids.map(id=>Math.round(Number(toLat(vals[id]||"").replace(/[^\d.]/g,""))*100));
+    if(bp.some(x=>!(x>0)))return{error:"برای هر نفر درصد معتبر وارد کنید."};
+    if(bp.reduce((a,b)=>a+b,0)!==10000)return{error:"مجموع درصدها باید دقیقاً ۱۰۰ باشد."};
+    ids.forEach((id,i)=>sh[id]=Math.floor(total*bp[i]/10000));let r=total-Object.values(sh).reduce((a,b)=>a+b,0);
+    [...ids.keys()].sort((a,b)=>bp[b]-bp[a]).forEach(i=>{if(r>0){sh[ids[i]]++;r--}})}
+  else{let sum=0;for(const id of ids){const m=parseMoney(vals[id]||"");if(!m)return{error:"برای هر نفر مبلغ معتبر وارد کنید."};sh[id]=m;sum+=m}
+    if(sum!==total)return{error:"مجموع مبلغ‌ها ("+fa(sum)+") با کل هزینه ("+fa(total)+") برابر نیست."}}
+  return{shares:sh};
+}
+const putRec=(store,rec,act)=>tx([store,"audit"],"readwrite",t=>{t.objectStore(store).add(rec);logAudit(t,act,{id:rec.id})});
+const setStatus=(store,id,act)=>tx([store,"audit"],"readwrite",t=>{const s=t.objectStore(store),r=s.get(id);r.onsuccess=()=>{if(r.result&&r.result.status==="active"){s.put({...r.result,status:"reversed",reversedAt:Date.now()});logAudit(t,act,{id})}}});
+
+async function tourDetail(){
+  const[t,P]=await Promise.all([new Promise(r=>{const q=db.transaction("tournaments").objectStore("tournaments").get(curT);q.onsuccess=()=>r(q.result)}),getAll("players")]);
+  if(!t){curT=null;return go("tour")}
+  const nm=(id)=>{const p=P.find(x=>x.id===id);return p?esc(p.nick||p.first):"؟"},open=t.status==="active",V=tview(t),c=t.cfg;
+  const liveIds=new Set(V.live.map(x=>x.playerId)),everIds=new Set(V.a.map(x=>x.playerId));
+  const cur=tnow(t,Date.now()),lv=t.levels[cur.idx],nx=t.levels[cur.idx+1];
+  const lateOk=!c.late||cur.idx+1<=c.late;
+  const reg=P.filter(p=>p.active&&!liveIds.has(p.id)&&(!everIds.has(p.id)||c.reentry));
+  const lvTxt=(l)=>l?(l.brk?"استراحت":fa(l.sb)+" / "+fa(l.bb)+(l.ante?" — Ante "+fa(l.ante):"")):"—";
+  const ev=[...t.entries.map(x=>({ts:x.ts,k:"e",x})),...t.adds.map(x=>({ts:x.ts,k:"a",x}))].sort((a,b)=>b.ts-a.ts);
+  const fin=!open?t.results:null;
+  $("#app").innerHTML=`<button class="sm ghost" id="bk">← مسابقه‌ها</button><h1>${esc(t.name)} <span class="mu">${TKINDS[t.kind]} — ${esc(t.gameType)}</span></h1>
+  <div class="card" style="text-align:center"><div class="mu" id="tl">سطح ${fa(cur.idx+1)} از ${fa(t.levels.length)}</div><div style="font-size:44px;font-weight:700;color:var(--gold)" class="num" id="tr">${mmss(cur.rem)}</div>
+  <div id="tb">${lvTxt(lv)}</div><div class="mu" id="tx">بعدی: ${lvTxt(nx)}</div>
+  ${open?`<div class="row" style="margin-top:8px"><button class="gold" id="tp">${cur.run?"توقف":"شروع"}</button><button data-tm="prev">قبلی</button><button data-tm="next">بعدی</button><button class="ghost" data-tm="reset">ریست</button></div>`:""}</div>
+  <button class="ghost" id="lvb" style="width:100%;margin-bottom:12px">نمای عمومی (تلویزیون)</button>
+  <div class="card"><div class="li"><span>باقی‌مانده / کل Entry</span><b>${fa(V.live.length)} / ${fa(V.a.length)}</b></div><div class="li"><span>مجموع چیپ</span><b>${fa(V.chips)}</b></div><div class="li"><span>میانگین استک</span><b>${fa(V.avg)}</b></div><div class="li"><span>Prize Pool</span><b>${fa(V.pool)}</b></div></div>
+  ${open?`<div class="card"><h2>ثبت‌نام و خرید</h2>${!lateOk?'<p class="warn">مهلت ثبت‌نام و Rebuy گذشته است (تا سطح '+fa(c.late)+').</p>':""}
+  ${reg.length?`<div class="row"><select id="rp">${reg.map(p=>`<option value="${p.id}">${nm(p.id)}</option>`).join("")}</select><button class="gold" id="rg" style="flex:0 0 auto" ${lateOk?"":"disabled"}>${V.a.length&&reg.some(p=>everIds.has(p.id))?"Entry / Re-entry":"Entry"}</button></div>`:'<p class="mu">بازیکن قابل ثبت‌نام نیست.</p>'}
+  ${V.live.length&&(c.rebuyAmt||c.addonAmt)?`<div class="row" style="margin-top:8px"><select id="ap">${[...liveIds].map(id=>`<option value="${id}">${nm(id)}</option>`).join("")}</select>${c.rebuyAmt?`<button data-ad="rebuy" ${lateOk?"":"disabled"}>Rebuy ${fa(c.rebuyAmt)}</button>`:""}${c.addonAmt?`<button data-ad="addon">Add-on ${fa(c.addonAmt)}</button>`:""}</div>`:""}</div>
+  <div class="card"><h2>حذف بازیکن</h2>${V.live.map(x=>`<div class="li"><b>${nm(x.playerId)}</b><div class="row" style="flex:0 0 auto;flex-wrap:nowrap">${c.bounty?`<select data-by="${x.id}" style="margin:0"><option value="">حذف‌کننده</option>${V.live.filter(y=>y.playerId!==x.playerId).map(y=>`<option value="${y.playerId}">${nm(y.playerId)}</option>`).join("")}</select>`:""}<button class="sm" data-out="${x.id}">حذف</button></div></div>`).join("")||'<p class="mu">بازیکنی در بازی نیست.</p>'}
+  <p id="err" class="neg"></p>${V.live.length===1?'<button class="gold" id="fn" style="width:100%">پایان مسابقه و ثبت جوایز</button>':""}</div>`:""}
+  ${open&&finOpen&&V.live.length===1?finCard(t,V,nm):""}
+  ${fin?`<div class="card"><h2>نتایج نهایی</h2>${Object.entries(fin).sort((a,b)=>(a[1].place||99)-(b[1].place||99)).map(([id,r])=>`<div class="li"><div><b>رتبه ${r.place?fa(r.place):"—"}: ${nm(id)}</b><br><span class="mu">سرمایه‌گذاری ${fa(r.invested)} — جایزه ${fa(r.prize)} — Bounty ${fa(r.bounty)}</span></div><b class="num ${r.net>0?"pos":r.net<0?"neg":""}">${fa(r.net)}</b></div>`).join("")}${t.note?`<p class="mu">توضیح/Deal: ${esc(t.note)}</p>`:""}<p class="mu">پرداخت‌ها و باقی‌مانده را در تب «حساب» ببینید.</p></div>`:""}
+  <div class="card"><h2>تاریخچه</h2>${ev.length?ev.map(({k,x})=>`<div class="li ${x.status==="reversed"?"rv":""}"><div>${nm(x.playerId)} — ${k==="e"?(x.kind==="reentry"?"Re-entry":"Entry"):x.type==="rebuy"?"Rebuy":"Add-on"}<br><span class="mu">${jd(x.ts)}${x.out?" — حذف شد، رتبه "+fa(x.out.place)+(x.out.by?" توسط "+nm(x.out.by):""):""}</span></div>${open&&x.status==="active"&&!x.out?`<button class="sm ghost" data-rv="${x.id}">معکوس</button>`:""}${open&&x.out&&x.out.ts===Math.max(...V.a.filter(y=>y.out).map(y=>y.out.ts))?`<button class="sm ghost" data-un="${x.id}">بازگرداندن</button>`:""}</div>`).join(""):'<p class="mu">هنوز رویدادی نیست.</p>'}</div>`;
+  $("#bk").onclick=()=>{curT=null;finOpen=false;go("tour")};if($("#lvb"))$("#lvb").onclick=()=>{window._lv={...(window._lv||{pool:false,chips:true,next:true}),id:t.id};go("live")};
+  const E=()=>$("#err")||{},fail=(x)=>{E().textContent="ذخیره نشد؛ ثبت انجام نشد: "+x.message},done=()=>go("tour");
+  /* timer: derived from stored state; every button persists a normalized state */
+  const setTimer=(fn)=>updT(t.id,o=>{const n=tnow(o,Date.now());o.timer=fn(o,n)},"timer").then(done).catch(fail);
+  if(open){let last=cur.idx;tick=setInterval(()=>{const q=tnow(t,Date.now());if(!$("#tr"))return;$("#tr").textContent=mmss(q.rem);
+      if(q.idx!==last){last=q.idx;navigator.vibrate&&navigator.vibrate([300,150,300]);$("#tl").textContent="سطح "+fa(q.idx+1)+" از "+fa(t.levels.length);$("#tb").textContent=lvTxt(t.levels[q.idx]);$("#tx").textContent="بعدی: "+lvTxt(t.levels[q.idx+1])}},500)}
+  if($("#tp"))$("#tp").onclick=()=>setTimer((o,n)=>n.run?{idx:n.idx,rem:n.rem,since:null}:{idx:n.idx,rem:n.rem||o.levels[n.idx].min*60000,since:Date.now()});
+  if($("#fn"))$("#fn").onclick=()=>{finOpen=true;go("tour")};
+  if($("#rg"))$("#rg").onclick=()=>{const pid=$("#rp").value;updT(t.id,o=>{o.entries.push({id:uid(),playerId:pid,kind:o.entries.some(x=>x.playerId===pid&&x.status==="active")?"reentry":"entry",amount:o.cfg.buyin,fee:o.cfg.fee,bounty:o.cfg.bounty,chips:o.cfg.stack,ts:Date.now(),status:"active",out:null})},"tournament.entry").then(done).catch(fail)};
+  $("#app").onclick=(e)=>{const d=e.target.dataset;
+    if(d.tm)setTimer((o,n)=>{const i=d.tm==="next"?Math.min(o.levels.length-1,n.idx+1):d.tm==="prev"?Math.max(0,n.idx-1):0;return{idx:i,rem:o.levels[i].min*60000,since:(n.run&&d.tm!=="reset")?Date.now():null}});
+    if(d.ad)updT(t.id,o=>{const pid=$("#ap").value,rb=d.ad==="rebuy";o.adds.push({id:uid(),playerId:pid,type:d.ad,amount:rb?o.cfg.rebuyAmt:o.cfg.addonAmt,chips:rb?o.cfg.rebuyChips:o.cfg.addonChips,ts:Date.now(),status:"active"})},"tournament.add").then(done).catch(fail);
+    if(d.out){const by=document.querySelector(`[data-by="${d.out}"]`)?.value;if(c.bounty&&!by){E().textContent="حذف‌کننده را انتخاب کنید (برای Bounty).";return}
+      if(V.live.length<2){E().textContent="آخرین بازیکن را نمی‌توان حذف کرد.";return}
+      updT(t.id,o=>{const live=o.entries.filter(x=>x.status==="active"&&!x.out),x=o.entries.find(y=>y.id===d.out);x.out={ts:Date.now(),place:live.length,by:by||null}},"tournament.out").then(done).catch(fail)}
+    if(d.un)updT(t.id,o=>{o.entries.find(y=>y.id===d.un).out=null},"tournament.undo-out").then(done).catch(fail);
+    if(d.rv&&confirm("این ثبت معکوس شود؟ در تاریخچه می‌ماند."))updT(t.id,o=>{const x=[...o.entries,...o.adds].find(y=>y.id===d.rv);x.status="reversed"},"tournament.reverse").then(done).catch(fail);
+    if(d.cf)confirmFinish(t,V)};
+}
+function finCard(t,V,nm){const place=tplaces(t),pr=tprizes(t,V.pool),byPl={};Object.entries(place).forEach(([id,pl])=>byPl[pl]=id);
+  return`<div class="card"><h2>جوایز</h2><p class="mu">Prize Pool: ${fa(V.pool)}. مبلغ‌ها قابل ویرایش‌اند (مثلاً Deal)، ولی مجموع باید با Prize Pool برابر باشد.</p>
+  ${t.cfg.payout.map((_,i)=>`<div class="li"><span>رتبه ${fa(i+1)}: ${byPl[i+1]?nm(byPl[i+1]):"—"}</span><input class="num pz" data-pl="${i+1}" value="${pr[i+1]}" style="width:45%;margin:0"></div>`).join("")}
+  <input id="fnote" placeholder="توضیحات Deal (اختیاری)" style="margin-top:8px"><button class="gold" data-cf="1" style="width:100%">تأیید نهایی و بستن مسابقه</button></div>`}
+async function confirmFinish(t,V){
+  const E=$("#err"),pr={};let sum=0;
+  for(const i of document.querySelectorAll(".pz")){const raw=toLat(i.value).replace(/[,٬\s]/g,"");if(!/^\d+$/.test(raw)){E.textContent="مبلغ جایزه نامعتبر است.";return}pr[i.dataset.pl]=Number(raw);sum+=Number(raw)}
+  if(sum!==V.pool){E.textContent="مجموع جوایز ("+fa(sum)+") با Prize Pool ("+fa(V.pool)+") برابر نیست.";return}
+  const need=Object.keys(pr).filter(k=>pr[k]>0),pl=tplaces(t);if(need.some(k=>!Object.values(pl).includes(Number(k)))){E.textContent="برای بعضی رتبه‌ها بازیکنی وجود ندارد.";return}
+  const res=tresults(t,pr),chk=Object.values(res).reduce((m,r)=>m+r.net,0)+Object.values(res).reduce((m,r)=>m+r.fee,0);
+  if(chk!==0){E.textContent="مجموع حساب مسابقه صفر نیست ("+fa(chk)+"). بستن انجام نشد.";return}
+  if(!confirm("مسابقه بسته می‌شود و دیگر قابل ویرایش نیست. ادامه؟"))return;
+  try{await updT(t.id,o=>{o.status="closed";o.closedAt=Date.now();o.results=res;o.prizes=pr;o.note=($("#fnote").value||"").trim()},"tournament.close");finOpen=false;go("tour")}catch(x){E.textContent="ذخیره نشد: "+x.message}}
+
+async function leagueDetail(l,P,G,Tn,Lg,nm){
+  const open=l.status==="active",st=standings(l,Lg,G,Tn),used=new Set(l.events.map(e=>e.refId));
+  const src=[...G.filter(g=>g.status==="closed").map(g=>({type:"game",id:g.id,t:g.name,ts:g.closedAt||g.ts})),...Tn.filter(t=>t.status==="closed").map(t=>({type:"tournament",id:t.id,t:t.name,ts:t.closedAt||t.ts}))].filter(x=>!used.has(x.id)).sort((a,b)=>b.ts-a.ts);
+  const man=l.scoring.mode==="manual";
+  $("#app").innerHTML=`<button class="sm ghost" id="bk">← لیگ‌ها</button><h1>${esc(l.name)} <span class="mu">${open?"فعال":"آرشیو"}</span></h1>
+  <div class="card"><h2>جدول رده‌بندی</h2>${st.map((r,i)=>`<div class="li"><span><b>${fa(i+1)}.</b> ${nm(r.pid)} <span class="mu">${fa(r.n)} بازی — سود ${fa(r.net)}</span></span><b class="num">${fa(r.pts)}</b></div>`).join("")}
+  <p class="mu">امتیاز لیگ از حسابداری جداست. اگر نتیجه بازی یا مسابقه‌ای اصلاح شود، جدول خودکار دوباره محاسبه می‌شود.</p></div>
+  ${open?`<div class="card"><h2>افزودن نتیجه به لیگ</h2>${src.length?`<div class="row"><select id="es">${src.map(x=>`<option value="${x.type}|${x.id}">${esc(x.t)} (${x.type==="game"?"نقدی":"مسابقه"})</option>`).join("")}</select><button class="gold" id="ea" style="flex:0 0 auto">افزودن</button></div>`:'<p class="mu">بازی یا مسابقه بسته‌شده‌ی دیگری وجود ندارد.</p>'}<p id="err" class="neg"></p></div>`:""}
+  <div class="card"><h2>نتایج ثبت‌شده</h2>${l.events.length?l.events.map(ev=>{const rs=evResults(ev,Lg,G,Tn),pts=leaguePoints(l,rs,ev),src_=ev.type==="game"?G.find(x=>x.id===ev.refId):Tn.find(x=>x.id===ev.refId);
+    return`<div class="card" style="background:var(--bg)"><b>${esc(src_?src_.name:"؟")}</b> <span class="mu">${ev.type==="game"?"نقدی":"مسابقه"}</span>${rs?[...rs].sort((a,b)=>a.place-b.place).filter(r=>l.players.includes(r.pid)).map(r=>`<div class="li"><span>${nm(r.pid)} <span class="mu">رتبه ${fa(r.place)}</span></span>${man&&open?`<input class="num mp" data-e="${ev.id}" data-p="${r.pid}" value="${(ev.manual||{})[r.pid]??""}" style="width:80px;margin:0" placeholder="امتیاز">`:`<b class="num">${fa(pts[r.pid]||0)}</b>`}</div>`).join(""):'<p class="mu">نتیجه در دسترس نیست.</p>'}${open?`<button class="sm ghost" data-del="${ev.id}">برداشتن از لیگ</button>`:""}</div>`}).join(""):'<p class="mu">هنوز نتیجه‌ای اضافه نشده.</p>'}${man&&open&&l.events.length?'<button id="sm" style="width:100%">ذخیره امتیازهای دستی</button>':""}</div>
+  ${open?'<button class="gold" id="ar" style="width:100%">پایان فصل و آرشیو</button>':`<div class="card"><b>قهرمان: ${st[0]?nm(st[0].pid):"—"}</b></div>`}`;
+  $("#bk").onclick=()=>{curL=null;go("league")};
+  const E=()=>$("#err")||{},up=(fn,a)=>tx(["leagues","audit"],"readwrite",t=>{const s=t.objectStore("leagues"),r=s.get(l.id);r.onsuccess=()=>{const o=r.result;if(o.status!=="active")return;fn(o);s.put(o);logAudit(t,a,{id:o.id})}}).then(()=>go("league")).catch(x=>E().textContent="ذخیره نشد: "+x.message);
+  if($("#ea"))$("#ea").onclick=()=>{const[type,ref]=$("#es").value.split("|");up(o=>o.events.push({id:uid(),type,refId:ref,manual:{}}),"league.event")};
+  if($("#ar"))$("#ar").onclick=()=>{if(confirm("فصل بسته و آرشیو شود؟ پس از آن قابل ویرایش نیست."))up(o=>{o.status="archived";o.archivedAt=Date.now()},"league.archive")};
+  if($("#sm"))$("#sm").onclick=()=>{const m={};document.querySelectorAll(".mp").forEach(i=>{(m[i.dataset.e]=m[i.dataset.e]||{})[i.dataset.p]=toLat(i.value).replace(/[^\d.\-]/g,"")});up(o=>o.events.forEach(e=>{if(m[e.id])e.manual=m[e.id]}),"league.manual")};
+  $("#app").onclick=(e)=>{const d=e.target.dataset.del;if(d&&confirm("این نتیجه از لیگ برداشته شود؟ خود بازی حذف نمی‌شود."))up(o=>{o.events=o.events.filter(x=>x.id!==d)},"league.event-remove")};
+}
+
+/* ---------- Cash game detail ---------- */
+const GKINDS=["Texas Hold'em No Limit","Texas Hold'em Pot Limit","Texas Hold'em Limit","Omaha","PLO","Omaha 5 Cards","Omaha 6 Cards","Short Deck","Seven Card Stud","Five Card Draw","Mixed Games","Custom"];
+let curGame=null;
+const updGame=(id,fn,act)=>tx(["games","audit"],"readwrite",t=>{const s=t.objectStore("games"),r=s.get(id);r.onsuccess=()=>{const g=r.result;fn(g);s.put(g);logAudit(t,act,{id})}});
+async function gameDetail(){
+  const[g,P,Lg]=await Promise.all([new Promise(r=>{const q=db.transaction("games").objectStore("games").get(curGame);q.onsuccess=()=>r(q.result)}),getAll("players"),getAll("ledger")]);
+  if(!g){curGame=null;return go("games")}
+  const E=Lg.filter(x=>x.gameId===g.id),open=g.status==="active",nm=(id)=>{const p=P.find(x=>x.id===id);return p?esc(p.nick||p.first):"؟"};
+  const row=(id)=>{const a=E.filter(x=>x.playerId===id&&x.status==="active"),i=a.filter(x=>x.type!=="cashout").reduce((m,x)=>m+x.amount,0),o=a.filter(x=>x.type==="cashout").reduce((m,x)=>m+x.amount,0);return{id,i,o,n:o-i,done:[...a].sort((x,y)=>x.ts-y.ts).pop()?.type==="cashout"}};
+  const ids=[...new Set([...g.players,...E.map(x=>x.playerId)])],R=ids.map(row);
+  const tin=R.reduce((m,r)=>m+r.i,0),tout=R.reduce((m,r)=>m+r.o,0),diff=tin-tout;
+  const free=P.filter(p=>p.active&&!ids.includes(p.id));
+  $("#app").innerHTML=`<button class="sm ghost" id="bk">← بازی‌ها</button><h1>${esc(g.name)} <span class="mu">${esc(g.kind)}${g.bb?" — "+fa(g.sb)+"/"+fa(g.bb):""}</span></h1>
+  ${open&&free.length?`<div class="card"><h2>افزودن بازیکن به میز</h2><div class="row"><select id="fp">${free.map(p=>`<option value="${p.id}">${esc(p.nick||p.first)}</option>`).join("")}</select><button id="fa" style="flex:0 0 auto">افزودن</button></div></div>`:""}
+  ${open&&!ids.length&&!free.length?'<div class="warn">ابتدا از بخش بازیکنان، بازیکن اضافه کنید.</div>':""}
+  <div class="card">${R.length?R.map(r=>`<div class="card" style="background:var(--bg)"><div class="li" style="border:0"><b>${nm(r.id)}${g.away[r.id]?' <span class="mu">(خروج موقت)</span>':""}</b><span class="num ${r.n>0?"pos":r.n<0?"neg":""}">${r.done?fa(r.n):"در بازی"}</span></div>
+  <div class="mu">ورودی: ${fa(r.i)} — Cash-out: ${fa(r.o)}</div>
+  ${open&&!r.done?`<input class="num amt" data-p="${r.id}" inputmode="numeric" placeholder="مبلغ"><div class="row">${Object.entries(TYPES).map(([k,n])=>`<button class="sm ${k==="cashout"?"gold":""}" data-p="${r.id}" data-ty="${k}">${n}</button>`).join("")}<button class="sm ghost" data-aw="${r.id}">${g.away[r.id]?"بازگشت":"خروج موقت"}</button></div>`:""}
+  ${open&&r.done?`<input class="num amt" data-p="${r.id}" inputmode="numeric" placeholder="مبلغ"><div class="row"><button class="sm gold" data-p="${r.id}" data-ty="buyin">ورود مجدد با Buy-in</button></div>`:""}
+  ${E.filter(x=>x.playerId===r.id).sort((a,b)=>a.ts-b.ts).map(x=>`<div class="li ${x.status==="reversed"?"rv":""}"><span class="mu">${TYPES[x.type]}${x.reversal?" (معکوس)":""} ${jd(x.ts)}</span><span><b class="num">${fa(x.amount)}</b> ${open&&x.status==="active"?`<button class="sm ghost" data-rv="${x.id}">معکوس</button>`:""}</span></div>`).join("")}</div>`).join(""):'<p class="mu">بازیکنی روی میز نیست.</p>'}</div>
+  <div class="card"><h2>خلاصه</h2><div class="li"><span>مجموع سرمایه‌گذاری</span><b>${fa(tin)}</b></div><div class="li"><span>مجموع Cash-out</span><b>${fa(tout)}</b></div>
+  <div class="li"><span>اختلاف حساب</span><b class="num ${diff?"neg":"pos"}">${fa(diff)}</b></div>
+  ${open?`${R.some(r=>!r.done)?'<p class="warn">بازیکنانی هنوز Cash-out نکرده‌اند.</p>':""}${diff?'<p class="warn bad">ورودی و خروجی برابر نیست. بستن فقط با تأیید و ثبت دلیل ممکن است.</p>':""}<button class="gold" id="cl" style="width:100%">پایان بازی</button>`:`<p class="mu">بازی بسته شد ${jd(g.closedAt)}${g.closeNote?" — دلیل مغایرت: "+esc(g.closeNote):""}</p>`}<p id="err" class="neg"></p></div>`;
+  $("#bk").onclick=()=>{curGame=null;go("games")};
+  const fail=(x)=>{$("#err").textContent="ذخیره نشد؛ ثبت انجام نشد: "+x.message};
+  if($("#fa"))$("#fa").onclick=()=>updGame(g.id,x=>x.players.push($("#fp").value),"game.join").then(()=>go("games")).catch(fail);
+  if($("#cl"))$("#cl").onclick=async()=>{let note="";
+    if(R.some(r=>!r.done)&&!confirm("بعضی بازیکنان Cash-out نکرده‌اند. ادامه می‌دهید؟"))return;
+    if(diff){note=(prompt("اختلاف حساب وجود دارد. دلیل را بنویسید:")||"").trim();if(!note){$("#err").textContent="بدون ثبت دلیل نمی‌شود بازی را بست.";return}}
+    updGame(g.id,x=>{x.status="closed";x.closedAt=Date.now();x.closeNote=note},"game.close").then(()=>go("games")).catch(fail)};
+  $("#app").onclick=async(e)=>{const d=e.target.dataset;
+    if(d.ty){const inp=document.querySelector(`.amt[data-p="${d.p}"]`),amt=amtFor(inp.value,d.ty);
+      if(amt===null){$("#err").textContent=d.ty==="cashout"?"مبلغ Cash-out باید عدد صحیح باشد (برای باخت کامل ۰ بنویسید).":"مبلغ باید یک عدد صحیح مثبت باشد.";return}
+      if(d.ty==="cashout"&&!confirm("Cash-out "+fa(amt)+(amt===0?" (باخت کامل)":"")+" ثبت شود؟ پس از آن بازیکن از میز خارج می‌شود."))return;
+      try{await addEntry({id:uid(),playerId:d.p,gameId:g.id,type:d.ty,amount:amt,ts:Date.now(),note:"",status:"active"});go("games")}catch(x){fail(x)}}
+    if(d.aw)updGame(g.id,x=>{if(x.away[d.aw])delete x.away[d.aw];else x.away[d.aw]=Date.now()},"game.away").then(()=>go("games")).catch(fail);
+    if(d.rv&&confirm("این تراکنش معکوس شود؟")) reverseEntry(d.rv).then(()=>go("games")).catch(fail)};
+}
+
+/* ---------- Reports & exports ---------- */
+const XNAMES={players:"بازیکنان",games:"بازی‌های نقدی",ledger:"تراکنش‌های بازی",payments:"پرداخت‌ها",expenses:"هزینه‌ها",balances:"طلب و بدهی",tournaments:"نتایج مسابقه‌ها"};
+async function buildTables(){
+  const[P,Lg,G,Ex,Pay,Tn]=await Promise.all(["players","ledger","games","expenses","payments","tournaments"].map(getAll)),nm=(id)=>id==="club"?"باشگاه":(P.find(x=>x.id===id)||{}).nick||(P.find(x=>x.id===id)||{}).first||"",iso=(t)=>t?new Date(t).toISOString():"";
+  const{parts,bal}=calcBalances(P,Lg,G,Ex,Pay,Tn),gn=(id)=>(G.find(x=>x.id===id)||{}).name||"";
+  return{
+   players:[["شناسه","نام","نام خانوادگی","لقب","تلفن","عضویت","فعال"],...P.map(p=>[p.id,p.first,p.last,p.nick,p.phone,iso(p.joined),p.active?"بله":"خیر"])],
+   games:[["شناسه","نام","نوع","SB","BB","شروع","وضعیت","مجموع ورودی","مجموع Cash-out"],...G.map(g=>{const a=Lg.filter(x=>x.gameId===g.id&&x.status==="active");return[g.id,g.name,g.kind,g.sb,g.bb,iso(g.ts),g.status,a.filter(x=>x.type!=="cashout").reduce((m,x)=>m+x.amount,0),a.filter(x=>x.type==="cashout").reduce((m,x)=>m+x.amount,0)]})],
+   ledger:[["شناسه","بازیکن","بازی","نوع","مبلغ","زمان","وضعیت","توضیحات"],...Lg.map(x=>[x.id,nm(x.playerId),gn(x.gameId),TYPES[x.type],x.amount,iso(x.ts),x.status,x.note])],
+   payments:[["شناسه","پرداخت‌کننده","دریافت‌کننده","مبلغ","روش","زمان","وضعیت","توضیحات"],...Pay.map(y=>[y.id,nm(y.from),nm(y.to),y.amount,METHODS[y.method],iso(y.ts),y.status,y.note])],
+   expenses:[["شناسه","عنوان","بازی","مبلغ کل","روش تقسیم","زمان","وضعیت","سهم‌ها"],...Ex.map(e=>[e.id,e.title,gn(e.gameId),e.amount,e.mode,iso(e.ts),e.status,Object.entries(e.shares).map(([i,a])=>nm(i)+":"+a).join(" | ")])],
+   balances:[["حساب","نتیجه بازی‌ها","سهم هزینه","پرداخت‌کرده","دریافت‌کرده","مانده (مثبت=طلب)"],...Object.entries(parts).map(([id,q])=>[nm(id),q.game,q.exp,q.paid,q.recv,bal[id]])],
+   tournaments:[["مسابقه","بازیکن","رتبه","سرمایه‌گذاری","جایزه","Bounty","سود و ضرر خالص"],...Tn.filter(t=>t.results).flatMap(t=>Object.entries(t.results).map(([id,r])=>[t.name,nm(id),r.place,r.invested,r.prize,r.bounty,r.net]))]};
+}
+async function exportTable(fmt){try{const k=$("#xt").value,T=(await buildTables())[k],day=new Date().toISOString().slice(0,10);
+  if(fmt==="csv"){const q=(v)=>'"'+String(v??"").replace(/"/g,'""')+'"';download(`${k}-${day}.csv`,"\ufeff"+T.map(r=>r.map(q).join(",")).join("\n"),"text/csv")}
+  else download(`${k}-${day}.xls`,`<html dir="rtl"><head><meta charset="utf-8"></head><body><table border="1">${T.map(r=>"<tr>"+r.map(c=>"<td>"+esc(c)+"</td>").join("")+"</tr>").join("")}</table></body></html>`,"application/vnd.ms-excel")}catch(e){alert("خروجی ناموفق بود: "+e.message)}}
+
+/* ---------- Backup / Restore ---------- */
+async function snapshot(){const o={};for(const s of STORES)o[s]=await getAll(s);o.settings=o.settings.filter(x=>x.key!=="pin"&&x.key!=="lastBackup");return o}
+function download(name,text,type){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
+async function makeBackup(tag){
+  const d=await snapshot(),meta={app:"poker-club",appVersion:APP_VER,dbVersion:DB_VER,createdAt:new Date().toISOString(),counts:{players:d.players.length,ledger:d.ledger.length,games:d.games.length,expenses:d.expenses.length,payments:d.payments.length,tournaments:d.tournaments.length,leagues:d.leagues.length,schedule:d.schedule.length,audit:d.audit.length}};
+  const day=new Date().toISOString().slice(0,10).replace(/-/g,"");
+  download(`poker-backup${tag||""}-${day}-${Date.now()%100000}.json`,JSON.stringify({meta,data:d}),"application/json");
+  return meta;
+}
+async function doBackup(){try{const m=await makeBackup();await putSet("lastBackup",{ts:Date.now(),players:m.counts.players,entries:m.counts.ledger});alert("فایل پشتیبان ساخته شد. آن را در جای امن (مثلاً Google Drive یا کامپیوتر) نگه دارید.");go("settings")}catch(e){alert("پشتیبان‌گیری ناموفق بود: "+e.message)}}
+let pending=null;
+async function prepareRestore(e){
+  const f=e.target.files[0],box=$("#rp");if(!f)return;
+  try{
+    const j=JSON.parse(await f.text());
+    if(j?.meta?.app!=="poker-club"||!j.data)throw new Error("این فایل پشتیبان این برنامه نیست.");
+    if(j.meta.dbVersion>DB_VER)throw new Error("فایل از نسخه جدیدتری ساخته شده؛ ابتدا برنامه را به‌روز کنید.");
+    j.data.games=j.data.games||[];j.data.expenses=j.data.expenses||[];j.data.payments=j.data.payments||[];j.data.tournaments=j.data.tournaments||[];j.data.leagues=j.data.leagues||[];j.data.schedule=j.data.schedule||[];for(const s of ["players","ledger","audit","settings","games","expenses","payments","tournaments","leagues","schedule"])if(!Array.isArray(j.data[s]))throw new Error("ساختار فایل ناقص است: "+s);
+    const ids=new Set(j.data.players.map(p=>p.id));
+    if(j.data.ledger.some(x=>!ids.has(x.playerId)||!Number.isSafeInteger(x.amount)))throw new Error("تراکنشی به بازیکن نامعتبر اشاره می‌کند یا مبلغ صحیح نیست.");
+    pending=j.data;
+    box.innerHTML=`<div class="warn">فایل معتبر است: ${fa(j.data.players.length)} بازیکن، ${fa(j.data.ledger.length)} تراکنش، تاریخ ${esc(j.meta.createdAt)}.<br><b>بازیابی اطلاعات فعلی را جایگزین می‌کند.</b> قبل از آن از اطلاعات فعلی یک پشتیبان خودکار دانلود می‌شود.</div><button class="gold" id="rok" style="width:100%">جایگزینی و بازیابی</button>`;
+    $("#rok").onclick=doRestore;
+  }catch(x){pending=null;box.innerHTML=`<div class="warn bad">${esc(x.message)}</div>`}
+}
+async function doRestore(){
+  if(!pending)return;
+  try{
+    await makeBackup("-before-restore");
+    const d=pending;
+    await tx(STORES,"readwrite",t=>{      /* one transaction: any failure aborts and leaves current data untouched */
+      const keepPin=null;for(const s of ["players","ledger","audit","games","expenses","payments","tournaments","leagues","schedule"]){t.objectStore(s).clear();d[s].forEach(r=>t.objectStore(s).put(r))}
+      const ss=t.objectStore("settings");ss.openCursor().onsuccess=(ev)=>{const c=ev.target.result;if(c){if(c.key!=="pin"&&c.key!=="lastBackup")c.delete();c.continue()}else d.settings.forEach(r=>{if(r.key!=="pin")ss.put(r)})};
+    });
+    pending=null;alert("بازیابی کامل شد. رمز فعلی همین دستگاه حفظ شده است.");go("home");
+  }catch(e){alert("بازیابی شکست خورد و اطلاعات فعلی دست‌نخورده ماند: "+e.message)}
+}
+/* ---------- Self test (in-memory, never touches real data) ---------- */
+function selfTest(){
+  const M=1e6,k=500e3,cases={A:[[ "buyin",M],["rebuy",k],["cashout",2*M]],B:[["buyin",M],["cashout",k]],C:[["buyin",M],["rebuy",k],["cashout",2*M]],D:[["buyin",M],["cashout",1.5*M]]};
+  const want={A:k,B:-k,C:k,D:k};let total=0,ok=true,out="";
+  for(const[p,es]of Object.entries(cases)){const n=es.reduce((a,[t,m])=>a+effect(t,m),0);total+=n;const pass=n===want[p];ok=ok&&pass;out+=`<div class="li"><span>بازیکن ${p}</span><b class="num ${pass?"pos":"neg"}">${fa(n)}</b></div>`}
+  /* A and C are +500k, D is +500k, B is -500k => the spec's stated sum is not zero; report honestly. */
+  out+=`<div class="li"><span>مجموع نتایج</span><b class="num">${fa(total)}</b></div>`;
+  out+=total===0?'<p class="pos">مجموع صفر است.</p>':`<div class="warn bad">مجموع صفر نیست (${fa(total)}). در مثال شما سه نفر ۵۰۰ هزار سود و یک نفر ۵۰۰ هزار ضرر دارند؛ پس ورودی و خروجی با هم نمی‌خوانند. برنامه چنین بازی‌ای را باید با «مغایرت» هشدار دهد (مرحله Cash Game).</div>`;
+  out+=`<p class="${ok?"pos":"neg"}">${ok?"محاسبه نتیجه هر بازیکن درست است.":"خطا در محاسبه نتیجه بازیکنان."}</p>`;
+  /* accounting checks */
+  const chk=(n,c)=>{ok=ok&&c;out+=`<div class="li"><span>${n}</span><b class="${c?"pos":"neg"}">${c?"درست":"نادرست"}</b></div>`};
+  const PP=[{id:"A"},{id:"B"},{id:"C"}],GG=[{id:"g",status:"closed"}],e=(pl,ty,m)=>({playerId:pl,gameId:"g",type:ty,amount:m,status:"active"});
+  const LL=[e("A","buyin",1e6),e("A","cashout",3e6),e("B","buyin",3e6),e("B","cashout",1e6)];
+  const r1=calcBalances(PP,LL,GG,[],[{from:"B",to:"A",amount:5e5,status:"active"}]);
+  chk("سود ۲ میلیون و پرداخت ۵۰۰ هزار ← طلب ۱.۵ میلیون",r1.bal.A===15e5&&r1.bal.B===-15e5);
+  const sp=splitExpense(100000,"all",["A","B","C"],{});chk("تقسیم ۱۰۰٬۰۰۰ بین سه نفر بدون اعشار",sp.shares.A+sp.shares.B+sp.shares.C===100000);
+  const s2=settleList({A:5e5,B:-3e5,C:-2e5});chk("تسویه: B→A ۳۰۰ و C→A ۲۰۰",s2.length===2&&s2.every(x=>x.to==="A"));
+  const r2=calcBalances(PP,LL,GG,[{status:"active",shares:{A:50000,B:50000}}],[]);chk("هزینه: مجموع حساب‌ها صفر می‌ماند",Object.values(r2.bal).reduce((a,b)=>a+b,0)===0);
+  $("#sr").innerHTML=out;
+}
+
+/* ---------- Boot ---------- */
+(async()=>{
+  try{db=await openDB()}catch(e){document.body.innerHTML=`<main><div class="warn bad">دیتابیس مرورگر در دسترس نیست (${esc(e.message)}). حالت خصوصی مرورگر را خاموش کنید.</div></main>`;return}
+  try{await navigator.storage?.persist?.()}catch{}
+  if("serviceWorker"in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
+  showLock();
+})();
+</script>
+</body>
+</html>
